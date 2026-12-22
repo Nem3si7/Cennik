@@ -9,6 +9,7 @@
     palletZone: 'Liczba palet i strefa',
     zip: 'Waga × kod pocztowy',
     dedicated: 'Stawka za km i godziny',
+    routes: 'Stałe trasy wg wagi',
     hourly: 'Stawka godzinowa',
     flat: 'Stawka za kurs'
   };
@@ -126,9 +127,25 @@
       case 'dedicated': {
         const v = D.vehicles[inp.vehicle | 0], km = Number(inp.km) || 0, h = Number(inp.hours) || 0;
         if (!v) { err('Wybierz pojazd'); break; }
+        if (D.roundTrip) {
+          const one = Number(inp.kmOne) || 0;
+          if (!one) { err('Podaj kod pocztowy lub miejscowość odbiorcy albo km w jedną stronę'); break; }
+          out.lines.push({ label: `${v.label}: 2 × ${one} km × ${String(v.km).replace('.', ',')} zł`, amount: r2(2 * one * v.km), adr: !!inp.adr });
+          break;
+        }
         if (km && v.km) out.lines.push({ label: `${v.label}: ${km} km × ${String(v.km).replace('.', ',')} zł`, amount: r2(km * v.km), adr: !!inp.adr });
         if (h && v.hour) out.lines.push({ label: `${v.label}: ${h} h × ${String(v.hour).replace('.', ',')} zł`, amount: r2(h * v.hour), adr: !!inp.adr });
         if (!out.lines.length) err(D.vehicles.some(x => x.hour) ? 'Podaj km lub liczbę godzin' : 'Podaj liczbę km');
+        break;
+      }
+      case 'routes': {
+        const p = D.places[inp.place | 0], w = Number(inp.weight) || 0;
+        if (!p) { err('Wybierz miejscowość'); break; }
+        if (!w) { err('Podaj wagę'); break; }
+        const t = p.tiers.find(t => w <= t.max);
+        if (!t) { err(`${p.name}: cennik kończy się na ${p.tiers[p.tiers.length - 1].max} kg`); break; }
+        out.lines.push({ label: `${p.name}, ${t.label}`, amount: t.price, adr: !!inp.adr });
+        if (p.whole) out.info.push('Stawka za cały pojazd, bez ADR');
         break;
       }
       case 'hourly': {
@@ -156,6 +173,7 @@
      ctx = {date:'YYYY-MM-DD', surcharge:{fuel, road, month, note}} */
   function quote(list, sectionId, inp, ctx) {
     const section = list.sections.find(s => s.id === sectionId) || list.sections[0];
+    if (inp.caps && section.data.capsFactor) inp = { ...inp, temp: true }; // kapsułki zawsze jadą w temperaturze
     const b = baseOf(section, inp);
     const base = r2(b.lines.reduce((s, l) => s + l.amount, 0));
     const month = ctx && ctx.date ? Number(ctx.date.slice(5, 7)) : (new Date().getMonth() + 1);
@@ -168,16 +186,18 @@
       else if (e.trigger === 'always') { on = true; basis = base; }
       if (on) extras.push({ label: e.label, pct: e.pct, amount: r2(basis * e.pct / 100) });
     }
-    const subtotal = r2(base + extras.reduce((s, e) => s + e.amount, 0));
+    const full = x => (list.round ? Math.round(x) : r2(x));
+    const exact = r2(base + extras.reduce((s, e) => s + e.amount, 0));
     const sc = list.surcharge || {}, S = (ctx && ctx.surcharge) || {};
     // opłaty dodatkowe od podstawy, chyba że cennik liczy je od kwoty z ADR/temp. (onExtras)
-    const sb = sc.onExtras ? subtotal : base;
+    const sb = sc.onExtras ? exact : base;
+    const subtotal = full(exact);
     const road = sc.road && S.road != null ? { pct: S.road, amount: r2(sb * S.road / 100) } : null;
     const fuel = sc.fuel && S.fuel != null ? { pct: S.fuel, amount: r2(sb * S.fuel / 100) } : null;
     if ((sc.road && S.road == null) || (sc.fuel && S.fuel == null)) b.warnings.push(`Brak stawek dopłat ${sc.provider || ''} na ${ctx && ctx.date ? ctx.date.slice(0, 7) : 'ten miesiąc'}`);
     if (S.note) b.info.push(S.note);
-    const total = r2(subtotal + (road ? road.amount : 0) + (fuel ? fuel.amount : 0));
-    return { section, lines: b.lines, base, extras, subtotal, surBase: sb, road, fuel, total, errors: b.errors, warnings: b.warnings, info: b.info, ok: !b.errors.length };
+    const total = full(subtotal + (road ? road.amount : 0) + (fuel ? fuel.amount : 0));
+    return { section, lines: b.lines, base, extras, subtotal, main: list.mainTotal ? total : subtotal, surBase: sb, road, fuel, total, errors: b.errors, warnings: b.warnings, info: b.info, ok: !b.errors.length };
   }
 
   /* Stawki dopłat dla dostawcy i miesiąca (z cofnięciem do ostatniego znanego miesiąca). */

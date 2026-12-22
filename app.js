@@ -48,9 +48,32 @@ function onData() {
   if ($('v-rates').classList.contains('on') && !document.activeElement.closest('#v-rates')) renderRates();
   if (S.tms) recomputeTms();
 }
+/* Starsze zapisy cenników dostosowane do obecnych zasad liczenia (bez zmiany stawek). */
+function toPlaces(vehicles) {
+  const out = [];
+  for (const v of vehicles) {
+    const i = v.label.indexOf(': '), head = v.label.slice(0, i), rest = v.label.slice(i + 2), whole = /^cały pojazd$/i.test(head);
+    const name = (whole ? rest : head).replace(/\s+(P&G|Bruggen|Colep|Avon)$/i, '').replace('Łódźki', 'Łódzki');
+    const t = [...rest.matchAll(/([\d,]+)\s*T(?![a-ząćęłńóśźż])/gi)].map(m => pnum(m[1]) * 1000), kg = rest.match(/(\d+)\s*kg/i);
+    const tier = { max: whole ? 24000 : kg ? +kg[1] : t[t.length - 1], label: whole ? 'cały pojazd' : rest.toLowerCase().replace(/ t\b/g, ' T'), price: v.price };
+    const p = out.find(x => x.name === name); if (p) p.tiers.push(tier); else out.push({ name, ...(whole ? { whole: true } : {}), tiers: [tier] });
+  }
+  return out;
+}
+function migrate(l) {
+  if ((l.v || 1) >= 2) return l;
+  l.v = 2;
+  if (l.id === 'IMCD') l.mainTotal = true;
+  if (l.id === 'HSH') l.round = true;
+  for (const s of l.sections) {
+    if (l.id === 'TXM' && s.engine === 'dedicated') { s.data.roundTrip = true; s.data.origin = 'MAC'; }
+    if (s.reader === 'univarStale' && s.engine === 'flat') { s.engine = 'routes'; s.data = { places: toPlaces(s.data.vehicles) }; }
+  }
+  return l;
+}
 window.APP_START = db => {
   S.db = db; S.loaded = true;
-  db.collection('cenniki').onSnapshot(s => { S.lists = s.docs.map(d => d.data()); onData(); });
+  db.collection('cenniki').onSnapshot(s => { S.lists = s.docs.map(d => migrate(d.data())); onData(); });
   db.collection('doplaty').onSnapshot(s => { S.rates = s.docs.map(d => d.data()); onData(); });
   db.collection('km').onSnapshot(s => { const k = {}; s.docs.forEach(d => { k[d.id] = d.data(); }); S.km = k; if (S.tms) recomputeTms(); if ($('v-rates').classList.contains('on')) renderKm(); });
   db.doc('config/app').onSnapshot(s => { if (s.exists) Object.assign(S.cfg, s.data()); if (S.tms) recomputeTms(); });
@@ -67,7 +90,7 @@ function renderCalcSelect() {
   if (sig === prev && document.activeElement && document.activeElement.closest('#v-calc')) { calcOut(); return; }
   renderCalcSelect.last = sig; renderCalcForm();
 }
-$('c-list').addEventListener('change', e => { C.listId = e.target.value; C.secId = ''; renderCalcForm(); });
+$('c-list').addEventListener('change', e => { C.listId = e.target.value; C.secId = ''; C.temp = C.adr = C.caps = false; renderCalcForm(); });
 $('c-date').value = C.date;
 $('c-date').addEventListener('change', e => { C.date = e.target.value || today(); calcOut(); });
 function curSec(l) { const s = l.sections.find(s => s.id === C.secId) || l.sections[0]; C.secId = s.id; return s; }
@@ -80,6 +103,7 @@ function renderCalcForm() {
   const l = listById(C.listId), F = $('c-form');
   if (!l) { F.innerHTML = ''; $('c-secs').innerHTML = ''; $('c-flags').innerHTML = ''; calcOut(); return; }
   const s = curSec(l);
+  if (s.data.places && !(C.place < s.data.places.length)) C.place = 0;
   if (s.data.vehicles && !(C.vehicle < s.data.vehicles.length)) C.vehicle = 0;
   $('c-secs').innerHTML = l.sections.length > 1 ? l.sections.map(x => `<button data-s="${esc(x.id)}" aria-pressed="${x.id === s.id}">${esc(x.label)}</button>`).join('') : '';
   let h = '';
@@ -106,7 +130,16 @@ function renderCalcForm() {
   } else if (s.engine === 'zip') {
     h = `<div class="row"><label class="f"><span>Waga łączna [kg]</span><input id="c-weight" type="number" inputmode="decimal" min="0" value="${esc(C.weight)}"></label>
       <label class="f"><span>Kod pocztowy (wystarczą 2 cyfry)</span><input id="c-code" inputmode="numeric" placeholder="np. 31-481" value="${esc(C.code)}"></label></div>
-      ${s.data.capsFactor ? `<label class="chk"><input type="checkbox" id="c-caps" ${C.caps ? 'checked' : ''}>Kapsułki (waga × ${s.data.capsFactor})</label>` : ''}`;
+      ${s.data.capsFactor ? `<label class="chk"><input type="checkbox" id="c-caps" ${C.caps ? 'checked' : ''}>Kapsułki (waga × ${s.data.capsFactor}, temperatura)</label>` : ''}`;
+  } else if (s.engine === 'routes') {
+    h = `<div class="row"><label class="f"><span>Miejscowość</span><select id="c-place">${s.data.places.map((p, i) => `<option value="${i}" ${C.place == i ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
+      <label class="f"><span>Waga [kg]</span><input id="c-weight" type="number" inputmode="decimal" min="0" value="${esc(C.weight)}"></label></div>`;
+  } else if (s.engine === 'dedicated' && s.data.roundTrip) {
+    h = `<label class="f"><span>Pojazd / ładowność</span><select id="c-veh">${s.data.vehicles.map((v, i) => `<option value="${i}" ${C.vehicle == i ? 'selected' : ''}>${esc(v.label)} — ${String(v.km).replace('.', ',')} zł/km</option>`).join('')}</select></label>
+      <div class="row"><label class="f"><span>Kod pocztowy odbiorcy</span><input id="c-code" placeholder="np. 31-481" value="${esc(C.code)}"></label>
+      <label class="f"><span>Miejscowość</span><input id="c-city" value="${esc(C.city)}"></label>
+      <label class="f"><span>Km w jedną stronę</span><input id="c-kmone" type="number" inputmode="numeric" min="0" value="${esc(C.kmOne)}"></label></div>
+      <p class="msg mut small" id="c-oneh">Z magazynu Sławęcińska 14, Macierzysz. Liczone tam i z powrotem (× 2). Km szacowane, możesz je poprawić.</p>`;
   } else if (s.engine === 'dedicated') {
     const hr = s.data.vehicles.some(v => v.hour), money = v => String(v).replace('.', ',');
     h = `<label class="f"><span>Pojazd / ładowność</span><select id="c-veh">${s.data.vehicles.map((v, i) => `<option value="${i}" ${C.vehicle == i ? 'selected' : ''}>${esc(v.label)} — ${[v.km && money(v.km) + ' zł/km', v.hour && money(v.hour) + ' zł/h'].filter(Boolean).join(', ')}</option>`).join('')}</select></label>
@@ -125,14 +158,22 @@ function renderCalcForm() {
   const flags = [];
   if (!PAL.includes(s.engine) && (ex.some(e => e.trigger === 'adr'))) flags.push(`<label class="chk"><input type="checkbox" id="c-adr" ${C.adr ? 'checked' : ''}>Towar ADR</label>`);
   const t = ex.find(e => e.trigger === 'temp');
-  if (t) flags.push(`<label class="chk"><input type="checkbox" id="c-temp" ${C.temp ? 'checked' : ''}>${esc(t.label)} (+${esc(t.pct)}%)</label>`);
+  if (t) flags.push(`<label class="chk"><input type="checkbox" id="c-temp" ${s.data.capsFactor && C.caps ? 'checked disabled' : C.temp ? 'checked' : ''}>${esc(t.label)} (+${esc(t.pct)}%)</label>`);
   $('c-flags').innerHTML = flags.join('');
   calcOut();
 }
 $('c-secs').addEventListener('click', e => { const b = e.target.closest('button[data-s]'); if (b) { C.secId = b.dataset.s; renderCalcForm(); } });
 $('v-calc').addEventListener('input', e => {
   const t = e.target;
-  if (t.id === 'c-weight') C.weight = t.value; else if (t.id === 'c-km') C.km = t.value;
+  if (t.id === 'c-kmone') C.kmOne = t.value;
+  else if ((t.id === 'c-code' || t.id === 'c-city') && $('c-kmone')) {
+    C[t.id === 'c-code' ? 'code' : 'city'] = t.value;
+    const full = /^\d\d-?\d{3}$/.test(C.code.trim()), p = full || C.city.trim().length > 2 ? G.locate(full ? C.code : '', C.city, new Date().getFullYear()) : null;
+    const km = p && G.roadKm(ORIG[curSec(listById(C.listId)).data.origin] || ORIG.MAC, p, S.cfg.factor);
+    C.kmOne = km ? String(km) : ''; $('c-kmone').value = C.kmOne;
+    $('c-oneh').textContent = km ? `Szacunek: ${km} km w jedną stronę (${p.how}), razem ${2 * km} km. Sprawdź i popraw w razie potrzeby.` : 'Nie rozpoznano miejsca. Podaj kod pocztowy albo wpisz km ręcznie.';
+  }
+  else if (t.id === 'c-weight') C.weight = t.value; else if (t.id === 'c-km') C.km = t.value;
   else if (t.id === 'c-code') C.code = t.value; else if (t.id === 'c-city') C.city = t.value;
   else if (t.id === 'c-hours') { C.hours = t.value; C.preset = ''; if ($('c-pre')) $('c-pre').value = ''; }
   else if (t.dataset.k) { const i = +t.closest('.pos').dataset.i, k = t.dataset.k; C.positions[i][k] = t.type === 'checkbox' ? t.checked : t.value; }
@@ -142,7 +183,8 @@ $('v-calc').addEventListener('input', e => {
 $('v-calc').addEventListener('change', e => {
   const t = e.target, l = listById(C.listId); if (!l) return;
   if (t.id === 'c-veh') C.vehicle = +t.value;
-  else if (t.id === 'c-caps') C.caps = t.checked;
+  else if (t.id === 'c-place') C.place = +t.value;
+  else if (t.id === 'c-caps') { C.caps = t.checked; if ($('c-temp')) { C.temp = t.checked; $('c-temp').checked = t.checked; $('c-temp').disabled = t.checked; } }
   else if (t.id === 'c-zone') C.zone = +t.value;
   else if (t.id === 'c-pre') { C.preset = t.value; if (t.value !== '') { C.hours = String(curSec(l).data.presets[+t.value].hours); $('c-hours').value = C.hours; } }
   else if (t.id === 'c-adr') C.adr = t.checked; else if (t.id === 'c-temp') C.temp = t.checked;
@@ -167,9 +209,10 @@ $('v-calc').addEventListener('click', e => {
 });
 function calcInput(l, s) {
   const pos = C.positions.map(p => ({ type: p.type, qty: pnum(p.qty) || 1, weight: pnum(p.weight) || 0, adr: !!p.adr }));
-  return { weight: pnum(C.weight), km: pnum(C.km), parcel: C.parcel === 'yes' ? true : false, positions: PAL.includes(s.engine) ? pos : [], code: C.code, caps: !!C.caps, zone: s.engine === 'palletZone' ? Math.min(C.zone | 0, s.data.zones.length - 1) : null, vehicle: C.vehicle, hours: pnum(C.hours), adr: !PAL.includes(s.engine) && !!C.adr && (l.extras || []).some(e => e.trigger === 'adr'), temp: !!C.temp };
+  return { weight: pnum(C.weight), km: pnum(C.km), parcel: C.parcel === 'yes' ? true : false, positions: PAL.includes(s.engine) ? pos : [], code: C.code, caps: !!C.caps, place: C.place | 0, kmOne: pnum(C.kmOne), zone: s.engine === 'palletZone' ? Math.min(C.zone | 0, s.data.zones.length - 1) : null, vehicle: C.vehicle, hours: pnum(C.hours), adr: !PAL.includes(s.engine) && !!C.adr && (l.extras || []).some(e => e.trigger === 'adr'), temp: !!C.temp };
 }
 const surTxt = sc => (sc.road && sc.fuel ? 'z dodatkiem drogowym i korektą paliwową' : sc.road ? 'z dodatkiem drogowym' : 'z korektą paliwową');
+const list_main = l => l.mainTotal && l.surcharge && (l.surcharge.road || l.surcharge.fuel);
 function quoteHtml(q, list) {
   const lines = q.lines.map(x => `<tr><td class="small mut">${esc(x.label)}${x.adr ? ' · ADR' : ''}</td><td class="n small">${zl(x.amount)}</td></tr>`).join('');
   const ex = q.extras.map(x => `<tr class="hl"><td>${esc(x.label)} +${esc(x.pct)}%</td><td class="n">${zl(x.amount)}</td></tr>`).join('');
@@ -177,8 +220,9 @@ function quoteHtml(q, list) {
   const rd = sc.road ? `<tr class="small mut"><td>Dodatek drogowy ${q.road ? esc(q.road.pct) + '%' : '<span class="warn">(brak stawki)</span>'}</td><td class="n">${q.road ? zl(q.road.amount) : '—'}</td></tr>` : '';
   const fu = sc.fuel ? `<tr class="small mut"><td>Korekta paliwowa ${q.fuel ? esc(q.fuel.pct) + '%' : '<span class="warn">(brak stawki)</span>'}</td><td class="n">${q.fuel ? zl(q.fuel.amount) : '—'}</td></tr>` : '';
   return `<table class="res"><tr><td><b>Podstawa</b></td><td class="n"><b>${zl(q.base)}</b></td></tr>${lines}${ex}
-    <tr class="tot hl"><td>Kwota${ex ? ' z dopłatami ' + q.extras.map(x => esc(x.label.split(' ')[0])).join(' + ') : ''}</td><td class="n">${zl(q.subtotal)} zł</td></tr>
-    ${rd || fu ? `<tr class="small mut"><td colspan="2" style="padding-top:12px">Dopłaty liczone od ${q.surBase === q.base ? 'podstawy' : 'kwoty z ADR / temperaturą'} (${zl(q.surBase)} zł):</td></tr>${rd}${fu}
+    <tr class="tot${list.mainTotal ? '' : ' hl'}"><td>Kwota${ex ? ' z dopłatami ' + q.extras.map(x => esc(x.label.split(' ')[0])).join(' + ') : ''}</td><td class="n">${zl(q.subtotal)} zł</td></tr>
+    ${list.mainTotal && (rd || fu) ? `${(rd + fu).replaceAll('class="small mut"', '')}
+    <tr class="tot hl"><td>Razem ${surTxt(sc)}</td><td class="n">${zl(q.total)} zł</td></tr>` : rd || fu ? `<tr class="small mut"><td colspan="2" style="padding-top:12px">Dopłaty liczone od ${q.surBase === q.base ? 'podstawy' : 'kwoty z ADR / temperaturą'} (${zl(q.surBase)} zł):</td></tr>${rd}${fu}
     <tr class="small mut"><td>${surTxt(sc).replace(/^z/, 'Z')}</td><td class="n">${zl(q.total)} zł</td></tr>` : ''}</table>`;
 }
 function calcOut() {
@@ -190,7 +234,7 @@ function calcOut() {
   const scTxt = sc.provider ? `Dopłaty wg ${esc(sc.provider)}: ${[sc.road && 'dodatek drogowy', sc.fuel && 'korekta paliwowa'].filter(Boolean).join(' + ') || 'brak'}` : 'Bez dopłat';
   if (!q.ok) { O.innerHTML = `<p class="mut small">${esc(l.name)} · ${esc(s.label)}</p><p class="msg">${q.errors.map(esc).join('<br>')}</p>`; return; }
   O.innerHTML = `<p class="mut small" style="margin:0 0 6px">${esc(l.name)} · ${esc(s.label)}</p>
-    <div class="big">${zl(q.subtotal)} zł</div><p class="mut small" style="margin:4px 0 14px">netto${q.extras.length ? ', z dopłatami ' + q.extras.map(x => esc(x.label.split(' ')[0])).join(' + ') : ''} ${sc.provider && (sc.road || sc.fuel) ? `· ${surTxt(sc)}: ${zl(q.total)} zł ` : ''}· ${scTxt}</p>
+    <div class="big">${zl(q.main)} zł</div><p class="mut small" style="margin:4px 0 14px">netto${q.extras.length ? ', z dopłatami ' + q.extras.map(x => esc(x.label.split(' ')[0])).join(' + ') : ''} ${list_main(l) ? `· ${surTxt(sc)} ` : sc.provider && (sc.road || sc.fuel) ? `· ${surTxt(sc)}: ${zl(q.total)} zł ` : ''}· ${scTxt}</p>
     ${quoteHtml(q, l)}
     ${q.warnings.map(w => `<p class="msg warn">${esc(w)}</p>`).join('')}${q.info.map(w => `<p class="msg mut small">${esc(w)}</p>`).join('')}
     <button id="c-copy" style="margin-top:10px">Kopiuj wynik</button>`;
@@ -252,13 +296,13 @@ const posHtml = r => r.positions.map(p => `<span style="white-space:nowrap">${es
 function renderTms() {
   const T = S.tms, rows = T.rows, priced = rows.filter(r => r.list);
   const by = {};
-  priced.forEach(r => { const k = r.list.short; by[k] = by[k] || { n: 0, base: 0, sub: 0, total: 0, err: 0 }; by[k].n++; if (r.q.ok) { by[k].base += r.q.base; by[k].sub += r.q.subtotal; by[k].total += r.q.total; } else by[k].err++; });
-  const tot = priced.reduce((a, r) => a + (r.q.ok ? r.q.total : 0), 0), sub = priced.reduce((a, r) => a + (r.q.ok ? r.q.subtotal : 0), 0);
+  priced.forEach(r => { const k = r.list.short; by[k] = by[k] || { n: 0, base: 0, sub: 0, total: 0, err: 0 }; by[k].n++; if (r.q.ok) { by[k].base += r.q.base; by[k].sub += r.q.main; by[k].total += r.q.total; } else by[k].err++; });
+  const tot = priced.reduce((a, r) => a + (r.q.ok ? r.q.total : 0), 0), sub = priced.reduce((a, r) => a + (r.q.ok ? r.q.main : 0), 0);
   const warnMonths = [...new Set(priced.flatMap(r => r.q.warnings.filter(w => /Brak stawek/.test(w))))];
   const visible = S.showAll ? rows : priced;
   $('t-out').innerHTML = `<div class="sum"><div><span class="mut small">Plik</span><b>${esc(T.name)}</b><span class="small mut">${rows.length} wierszy, ${priced.length} z cennikiem</span></div>
     ${Object.entries(by).map(([k, v]) => `<div><span class="mut small">${esc(k)} · ${v.n} zleceń${v.err ? `, <span class="bad">${v.err} bez wyceny</span>` : ''}</span><b>${zl(v.sub)} zł</b><span class="small mut">podstawa ${zl(v.base)} · z korektą i dodatkiem ${zl(v.total)} zł</span></div>`).join('')}
-    <div style="background:var(--cob);color:#fff"><span class="small">Razem (z dopłatami ADR/temp.)</span><b>${zl(sub)} zł</b><span class="small" style="opacity:.8">z korektą i dodatkiem ${zl(tot)} zł</span></div></div>
+    <div style="background:var(--cob);color:#fff"><span class="small">Razem (kwoty główne)</span><b>${zl(sub)} zł</b><span class="small" style="opacity:.8">z korektą i dodatkiem ${zl(tot)} zł</span></div></div>
     ${warnMonths.map(w => `<p class="msg warn">${esc(w)} — uzupełnij w zakładce Dopłaty.</p>`).join('')}
     <div class="tool"><button class="pri" id="t-x">Pobierz uzupełniony plik (.xlsx)</button><button id="t-c">Kopiuj tabelę</button>
     <label class="chk small"><input type="checkbox" id="t-all" ${S.showAll ? 'checked' : ''}>Pokaż wiersze bez cennika (${rows.length - priced.length})</label></div>
@@ -275,7 +319,7 @@ function rowHtml(r) {
   return `<tr data-r="${r.i}" class="${q.ok ? '' : 'err'}"><td>${esc(r.nr)}</td><td>${esc(r.date)}</td><td><b>${esc(r.list.short)}</b></td><td>${esc(r.name)}</td><td>${r.alts ? `<select data-zip="${r.i}" aria-label="Kod pocztowy" style="min-height:34px;padding:2px 4px;width:92px">${r.alts.map(z => `<option ${z === r.code ? 'selected' : ''}>${esc(z)}</option>`).join('')}</select>` : esc(r.code)} ${esc(r.city)}</td>
     <td class="small">${posHtml(r)}</td><td class="n">${esc(r.wsum)}</td>
     <td><input type="checkbox" data-adr="${r.i}" ${r.adrNow ? 'checked' : ''} aria-label="ADR"></td><td><input type="checkbox" data-temp="${r.i}" ${r.tempNow ? 'checked' : ''} aria-label="Temperatura"></td>
-    <td class="n">${kmCell}</td><td class="n">${q.ok ? zl(q.base) : '—'}</td><td class="n${ex ? ' hl' : ''}">${ex ? zl(ex) : ''}</td><td class="n hl"><b>${q.ok ? zl(q.subtotal) : '—'}</b></td><td class="n small mut">${q.road ? zl(q.road.amount) : ''}</td><td class="n small mut">${q.fuel ? zl(q.fuel.amount) : ''}</td>
+    <td class="n">${kmCell}</td><td class="n">${q.ok ? zl(q.base) : '—'}</td><td class="n${ex ? ' hl' : ''}">${ex ? zl(ex) : ''}</td><td class="n hl"><b>${q.ok ? zl(q.main) : '—'}</b></td><td class="n small mut">${q.road ? zl(q.road.amount) : ''}</td><td class="n small mut">${q.fuel ? zl(q.fuel.amount) : ''}</td>
     <td class="n small mut">${q.ok ? zl(q.total) : '—'}</td><td class="small">${notes}</td></tr>`;
 }
 $('t-out').addEventListener('change', async e => {
@@ -295,21 +339,21 @@ $('t-out').addEventListener('click', async e => {
   if (e.target.id === 't-c') {
     const rows = S.tms.rows.filter(r => r.list);
     const t = [['Nr', 'Data', 'Cennik', 'Odbiorca', 'Kod', 'Miasto', 'Waga', 'Km', 'Podstawa', 'ADR/temp.', 'Kwota', 'Drogowy', 'Paliwowy', 'Z korektą'].join('\t'),
-      ...rows.map(r => [r.nr, r.date, r.list.short, r.name, r.code, r.city, r.wsum, r.km ?? '', r.q.ok ? r.q.base : '', r.q.extras.reduce((a, x) => a + x.amount, 0) || '', r.q.ok ? r.q.subtotal : '', r.q.road ? r.q.road.amount : '', r.q.fuel ? r.q.fuel.amount : '', r.q.ok ? r.q.total : ''].map(v => typeof v === 'number' ? String(v).replace('.', ',') : v).join('\t'))].join('\n');
+      ...rows.map(r => [r.nr, r.date, r.list.short, r.name, r.code, r.city, r.wsum, r.km ?? '', r.q.ok ? r.q.base : '', r.q.extras.reduce((a, x) => a + x.amount, 0) || '', r.q.ok ? r.q.main : '', r.q.road ? r.q.road.amount : '', r.q.fuel ? r.q.fuel.amount : '', r.q.ok ? r.q.total : ''].map(v => typeof v === 'number' ? String(v).replace('.', ',') : v).join('\t'))].join('\n');
     navigator.clipboard.writeText(t).then(() => toast('Skopiowano — wklej do Excela', 'ok'), () => toast('Nie udało się skopiować', 'warn'));
   }
   if (e.target.id === 't-x') exportTms();
 });
 async function exportTms() {
   const T = S.tms;
-  const add = ['Cennik', 'Km', 'Podstawa', 'Dopłaty ADR/temp.', 'Kwota (podstawa + ADR/temp.)', 'Dodatek drogowy %', 'Dodatek drogowy', 'Korekta paliwowa %', 'Korekta paliwowa', 'Razem z korektą i dodatkiem', 'Uwagi wyceny'];
+  const add = ['Cennik', 'Km', 'Podstawa', 'Dopłaty ADR/temp.', 'Kwota', 'Dodatek drogowy %', 'Dodatek drogowy', 'Korekta paliwowa %', 'Korekta paliwowa', 'Razem z korektą i dodatkiem', 'Uwagi wyceny'];
   const out = T.aoa.map((row, idx) => {
     const r = row.slice();
     if (idx === T.headRow) return [...r, ...add];
     const x = T.rows.find(y => y.i === idx);
     if (!x || !x.list) return r;
     const q = x.q;
-    return [...r, x.list.short, x.km ?? '', q.ok ? q.base : '', q.extras.reduce((a, e) => a + e.amount, 0) || '', q.ok ? q.subtotal : '', q.road ? q.road.pct : '', q.road ? q.road.amount : '', q.fuel ? q.fuel.pct : '', q.fuel ? q.fuel.amount : '', q.ok ? q.total : '', [...q.errors, ...q.warnings, ...q.info].join('; ')];
+    return [...r, x.list.short, x.km ?? '', q.ok ? q.base : '', q.extras.reduce((a, e) => a + e.amount, 0) || '', q.ok ? q.main : '', q.road ? q.road.pct : '', q.road ? q.road.amount : '', q.fuel ? q.fuel.pct : '', q.fuel ? q.fuel.amount : '', q.ok ? q.total : '', [...q.errors, ...q.warnings, ...q.info].join('; ')];
   });
   const ws = XLSX.utils.aoa_to_sheet(out); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Wycena');
   const data = new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' }));
@@ -344,9 +388,12 @@ function secHtml(sec, diff, edit) {
       D.zones.filter(z => z.prefixes).map(z => `<p class="small mut">${esc(z.label)}: kody ${esc(z.prefixes.join(', '))}${z.except ? ' bez ' + esc(z.except.map(x => x.slice(0, 2) + '-' + x.slice(2) + 'xx').join(', ')) : ''}</p>`).join('');
   } else if (sec.engine === 'zip') {
     h = `<p class="small mut">Cena za przesyłkę wg łącznej wagi i dwóch pierwszych cyfr kodu${D.capsFactor ? `. Kapsułki: waga × ${D.capsFactor}` : ''}</p><div class="scroll" style="max-height:70vh;overflow-y:auto"><table><thead><tr><th>kod \\ kg</th>${D.wBands.map(w => `<th class="n">${w[0]}–${w[1]}</th>`).join('')}</tr></thead><tbody>${D.codes.map((k, r) => `<tr><th>${esc(k)}</th>${D.wBands.map((w, c) => cell(D, `prices.${r}.${c}`, diff, edit)).join('')}</tr>`).join('')}</tbody></table></div>`;
+  } else if (sec.engine === 'routes') {
+    h = `<table style="max-width:620px"><thead><tr><th>Miejscowość</th><th>Pojazd</th><th class="n">Do kg</th><th class="n">Stawka zł</th></tr></thead><tbody>${D.places.map((p, i) => p.tiers.map((t, j) => `<tr><td>${esc(p.name)}</td><td>${esc(t.label)}</td>${cell(D, `places.${i}.tiers.${j}.max`, diff, edit, false)}${cell(D, `places.${i}.tiers.${j}.price`, diff, edit)}</tr>`).join('')).join('')}</tbody></table>`;
   } else if (sec.engine === 'dedicated') {
+    if (D.roundTrip) h += '<p class="small mut">Odległość z Macierzysza do odbiorcy × 2</p>';
     const hr = D.vehicles.some(v => v.hour), one = (v, i, k) => (v[k] ? cell(D, `vehicles.${i}.${k}`, diff, edit) : '<td class="n">—</td>');
-    h = `<table style="max-width:560px"><thead><tr><th>Pojazd</th><th class="n">zł / km</th>${hr ? '<th class="n">zł / godz.</th>' : ''}</tr></thead><tbody>${D.vehicles.map((v, i) => `<tr><td>${esc(v.label)}</td>${one(v, i, 'km')}${hr ? one(v, i, 'hour') : ''}</tr>`).join('')}</tbody></table>`;
+    h += `<table style="max-width:560px"><thead><tr><th>Pojazd</th><th class="n">zł / km</th>${hr ? '<th class="n">zł / godz.</th>' : ''}</tr></thead><tbody>${D.vehicles.map((v, i) => `<tr><td>${esc(v.label)}</td>${one(v, i, 'km')}${hr ? one(v, i, 'hour') : ''}</tr>`).join('')}</tbody></table>`;
   } else if (sec.engine === 'perPallet') {
     h = `<table style="max-width:520px"><thead><tr><th>Waga palety</th><th class="n">Do kg</th><th class="n">Stawka zł</th></tr></thead><tbody>` + D.brackets.map((b, i) => `<tr><td>${txt(b.label, `brackets.${i}.label`, edit)}${b.neutralOnly ? ' <span class="mut small">(bez ADR)</span>' : ''}</td>${cell(D, `brackets.${i}.max`, diff, edit, false)}${cell(D, `brackets.${i}.price`, diff, edit)}${rowDel('brackets', i, edit)}</tr>`).join('') + '</tbody></table>' + rowAdd('brackets', edit);
   } else if (sec.engine === 'palletType') {
@@ -386,6 +433,8 @@ function renderLists() {
       <label class="chk"><input type="checkbox" id="l-road" ${sc.road ? 'checked' : ''}>Dodatek drogowy</label>
       <label class="chk"><input type="checkbox" id="l-fuel" ${sc.fuel ? 'checked' : ''}>Korekta paliwowa</label>
       <label class="chk"><input type="checkbox" id="l-onx" ${sc.onExtras ? 'checked' : ''}>Licz je od kwoty z ADR / temp.</label></div>
+      <div class="row"><label class="chk"><input type="checkbox" id="l-main" ${l.mainTotal ? 'checked' : ''}>Główna kwota już z korektą paliwową i drogowym</label>
+      <label class="chk"><input type="checkbox" id="l-round" ${l.round ? 'checked' : ''}>Zaokrąglaj kwotę do pełnych zł</label></div>
       <div class="row">${[['adr', 'Dopłata ADR'], ['temp', 'Dopłata za temperaturę']].map(([k, t]) => `<label class="f" style="flex:0 1 220px"><span>${t} [%] (0 = brak)</span><input id="l-x-${k}" type="number" step="0.1" min="0" value="${esc((exOf(l, k) || {}).pct || 0)}"></label>`).join('')}
       <label class="chk"><input type="checkbox" id="l-x-win" ${(exOf(l, 'temp') || {}).months ? 'checked' : ''}>Temperatura tylko XI–III</label></div>
       <div class="tool"><button class="pri" id="l-save">Zapisz ustawienia</button><button id="l-edit">${S.edit ? 'Zapisz ceny' : 'Edytuj ceny'}</button>${S.edit ? '<button id="l-cancel">Anuluj edycję</button>' : ''}<button id="l-hist">Historia zmian</button><button id="l-del" style="color:var(--bad);border-color:var(--bad)">Usuń cennik</button></div>
@@ -403,6 +452,7 @@ $('l-body').addEventListener('click', async e => {
     n.short = $('l-short').value.trim() || n.id; n.name = $('l-name').value.trim(); n.validFrom = $('l-from').value;
     n.mws = split($('l-mws').value).map(x => x.toUpperCase()); n.keywords = split($('l-kw').value).map(x => x.toUpperCase());
     n.surcharge = { provider: $('l-prov').value.trim().toUpperCase(), road: $('l-road').checked, fuel: $('l-fuel').checked, ...($('l-onx').checked ? { onExtras: true } : {}) };
+    n.mainTotal = $('l-main').checked; n.round = $('l-round').checked;
     n.extras = n.extras || [];
     for (const k of ['adr', 'temp']) {
       const pct = pnum($('l-x-' + k).value) || 0; let x = exOf(n, k);
@@ -430,7 +480,7 @@ $('l-body').addEventListener('click', async e => {
   else if (id === 'l-del') confirmBox(`Usunąć cennik ${esc(l.short)} z bazy? Kopia zostanie w historii.`, async () => { await dbWrite('historia/' + l.id + '_' + Date.now(), { listId: l.id, at: new Date().toISOString(), reason: 'usunięcie', list: l }); await dbDel('cenniki/' + l.id); toast('Usunięto ' + l.short, 'ok'); });
   else if (e.target.dataset.restore) {
     const h = S.hist && S.hist[+e.target.dataset.restore]; if (!h) return;
-    confirmBox(`Przywrócić wersję z ${esc(h.at.slice(0, 16).replace('T', ' '))}?`, async () => { if (await saveList(h.list, l, 'przywrócenie wersji')) toast('Przywrócono', 'ok'); });
+    confirmBox(`Przywrócić wersję z ${esc(h.at.slice(0, 16).replace('T', ' '))}?`, async () => { if (await saveList(migrate(h.list), l, 'przywrócenie wersji')) toast('Przywrócono', 'ok'); });
   }
 });
 function startEdit(l) { S.edit = true; S.draft = clone(l); renderLists(); }
@@ -652,7 +702,7 @@ const READERS = {
       const p = cash(x), l = clean(x.split(/[-–]/)[0]);
       if (isNaN(p)) head = clean(x).replace(/:$/, ''); else if (whole) v.push({ label: `Cały pojazd: ${l}`, price: p }); else if (/^do\s*\d+\s*kg/i.test(x)) v.push({ label: `${head}: ${l}`, price: p });
     }
-    if (!v.length || v.some(q => isNaN(q.price))) return false; D.vehicles = v; return true;
+    if (!v.length || v.some(q => isNaN(q.price))) return false; D.places = toPlaces(v); return !D.places.some(p => p.tiers.some(t => !t.max));
   }
 };
 function lastNum(s) { const m = String(s).replace(/(\d)\s+(\d{3})/g, '$1$2').match(/\d+(?:[.,]\d+)?/g); return m ? pnum(m[m.length - 1]) : NaN; }
@@ -734,6 +784,7 @@ function validSection(s) {
   if (s.engine === 'matrix') return ok(D.tables) && D.tables.every(t => ok(t.wBands) && ok(t.kmBands) && t.prices.length === t.kmBands.length && t.prices.every(r => r.length === t.wBands.length && r.every(v => typeof v === 'number')));
   if (s.engine === 'perPallet') return ok(D.brackets) && D.brackets.every(b => typeof b.price === 'number' && typeof b.max === 'number');
   if (s.engine === 'zip') return ok(D.codes);
+  if (s.engine === 'routes') return ok(D.places);
   if (s.engine === 'palletKm') return ok(D.tables);
   if (s.engine === 'palletZone') return ok(D.zones);
   if (s.engine === 'palletType') return ok(D.rows) && ok(D.types);
@@ -745,7 +796,7 @@ function renderUpd() {
     <select id="u-list"><option value="">— nowy cennik —</option>${S.lists.map(x => `<option value="${esc(x.id)}" ${x.id === U.listId ? 'selected' : ''}>${esc(x.short)} — ${esc(x.name)}</option>`).join('')}</select></label></div>`;
   if (!U.listId && !P) h += `<div class="row"><label class="f"><span>Skrót nowego cennika</span><input id="u-short" placeholder="np. ABC"></label><label class="f"><span>Nazwa klienta</span><input id="u-name"></label></div>
     <div class="row"><label class="f"><span>Kody MWS w TMS</span><input id="u-mws" placeholder="po przecinku"></label><label class="f"><span>Słowa rozpoznające plik</span><input id="u-kw" placeholder="np. nazwa firmy z pliku"></label>
-    <label class="f"><span>Rodzaj cennika</span><select id="u-eng">${Object.entries(E.ENGINES).filter(([k]) => !['palletKm', 'palletZone', 'zip', 'dedicated'].includes(k)).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label></div>
+    <label class="f"><span>Rodzaj cennika</span><select id="u-eng">${Object.entries(E.ENGINES).filter(([k]) => !['palletKm', 'palletZone', 'zip', 'dedicated', 'routes'].includes(k)).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label></div>
     <p class="small mut">Jeśli plik dotyczy istniejącego klienta, wybierz go z listy powyżej.</p>`;
   if (U.src.image) h += `<img src="${U.url = U.url || URL.createObjectURL(U.src.image)}" alt="Wgrany obraz cennika" style="max-width:100%;border:1px solid var(--line);border-radius:8px">`;
   h += `<div class="tool">${U.listId ? (P ? '' : '<button id="u-edit" class="pri">Wpisz stawki ręcznie</button>') : (P ? '' : '<button id="u-new" class="pri">Utwórz cennik</button>')}${P ? '' : '<button id="u-no">Anuluj</button>'}</div><p id="u-msg" class="msg bad" role="alert"></p>${(U.notes || []).map(n => `<p class="msg warn small">${esc(n)}</p>`).join('')}</div>`;

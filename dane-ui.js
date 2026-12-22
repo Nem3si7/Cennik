@@ -45,7 +45,8 @@ function render() {
   else B.innerHTML = '';
   B.hidden = !B.innerHTML;
   $('d-state').innerHTML = `<table><tbody><tr><td>Dane na tym urządzeniu</td><td>${esc(when(i.base))}${i.dirty ? ' + niewyeksportowane zmiany' : ''}</td></tr>
-    <tr><td>Dane na GitHub</td><td>${r ? esc(when(r.exportedAt)) : 'niedostępne (brak internetu lub pliku dane.json)'}</td></tr></tbody></table>`;
+    <tr><td>Dane na GitHub</td><td>${r ? esc(when(r.exportedAt)) : 'niedostępne (brak internetu lub pliku dane.json)'}</td></tr>
+    <tr><td>Wersja programu</td><td>4 (22.12.2026)</td></tr></tbody></table>`;
   $('d-msg').textContent = msg;
 }
 async function sync() {
