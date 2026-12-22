@@ -1,0 +1,135 @@
+/* Silnik wyceny — czyste funkcje, bez UI. */
+(function () {
+  const r2 = x => Math.round((x + Number.EPSILON) * 100) / 100;
+  const ENGINES = {
+    matrix: 'Waga × odległość',
+    perPallet: 'Stawka za paletę wg wagi',
+    palletType: 'Rodzaj palety + waga',
+    hourly: 'Stawka godzinowa',
+    flat: 'Stawka za kurs'
+  };
+  const band = (bands, v) => bands.findIndex(([a, b]) => v >= a && v <= b);
+  const posW = p => (p.qty > 0 ? p.weight / p.qty : p.weight);
+
+  /* Wycena bazowa wg silnika. Zwraca {lines:[{label, amount, adr}], errors, warnings, info} */
+  function baseOf(section, inp) {
+    const D = section.data, out = { lines: [], errors: [], warnings: [], info: [] };
+    const err = m => out.errors.push(m), warn = m => out.warnings.push(m);
+    switch (section.engine) {
+      case 'matrix': {
+        const w = Math.ceil(Number(inp.weight) || 0), km = Math.ceil(Number(inp.km) || 0);
+        if (!w) { err('Brak wagi'); break; }
+        if (!km) { err('Brak odległości (km)'); break; }
+        const pc = D.parcel;
+        const types = (inp.positions || []).map(p => (p.type || '').toUpperCase());
+        const isParcel = pc && w <= pc.maxW && (inp.parcel === true || (inp.parcel !== false && types.length && types.every(t => pc.types.includes(t))));
+        if (isParcel) {
+          const i = band(pc.kmBands, km);
+          if (i < 0) { err(`Odległość ${km} km poza cennikiem paczek`); break; }
+          out.lines.push({ label: `Paczka do ${pc.maxW} kg, ${pc.kmBands[i][0]}–${pc.kmBands[i][1]} km`, amount: pc.prices[i], adr: !!inp.adr });
+          break;
+        }
+        const t = D.tables.find(t => w >= t.wBands[0][0] && w <= t.wBands[t.wBands.length - 1][1]);
+        if (!t) { err(`Waga ${w} kg poza cennikiem`); break; }
+        const c = band(t.wBands, w), r = band(t.kmBands, km);
+        if (r < 0) { err(`Odległość ${km} km poza cennikiem (maks. ${t.kmBands[t.kmBands.length - 1][1]} km)`); break; }
+        out.lines.push({ label: `${t.wBands[c][0]}–${t.wBands[c][1]} kg, ${t.kmBands[r][0]}–${t.kmBands[r][1]} km`, amount: t.prices[r][c], adr: !!inp.adr });
+        break;
+      }
+      case 'perPallet': {
+        const ps = inp.positions || [];
+        if (!ps.length) { err('Brak palet'); break; }
+        for (const p of ps) {
+          const q = Math.max(1, Math.round(p.qty || 1)), pw = (Number(p.weight) || 0) / q;
+          const neutral = !(p.adr || inp.adr);
+          const b = D.brackets.find(b => pw <= b.max && (!b.neutralOnly || neutral));
+          if (!b && D.overflowToLast) { const L = D.brackets[D.brackets.length - 1]; out.info.push(`Paleta ${Math.round(pw)} kg ponad ${L.max} kg — liczona wg „${L.label}”`); out.lines.push({ label: `${q} × ${p.type || 'paleta'} ${fmtKg(pw)} → ${L.label}`, amount: r2(L.price * q), adr: !!(p.adr || inp.adr) }); continue; }
+          if (!b) { err(`Paleta ${Math.round(pw)} kg — powyżej ${D.brackets[D.brackets.length - 1].max} kg/paletę`); continue; }
+          out.lines.push({ label: `${q} × ${p.type || 'paleta'} ${fmtKg(pw)} → ${b.label}`, amount: r2(b.price * q), adr: !!(p.adr || inp.adr) });
+        }
+        break;
+      }
+      case 'palletType': {
+        const ps = inp.positions || [];
+        if (!ps.length) { err('Brak palet'); break; }
+        const order = D.types.map(t => t.key);
+        for (const p of ps) {
+          const q = Math.max(1, Math.round(p.qty || 1)), pw = (Number(p.weight) || 0) / q;
+          const raw = (p.type || '').toUpperCase();
+          let key = order.includes(raw) ? raw : (D.map[raw] ?? D.map[''] ?? order[0]);
+          let i = order.indexOf(key), row = null;
+          for (let k = Math.max(0, i); k < order.length && !row; k++) {
+            row = D.rows.filter(r => r.type === order[k]).sort((a, b) => a.max - b.max).find(r => pw <= r.max) || null;
+          }
+          if (!row) { row = D.rows.reduce((a, b) => (b.price > a.price ? b : a)); warn(`Paleta ${Math.round(pw)} kg przekracza limit cennika (${row.max} kg) — przyjęto najwyższą stawkę`); }
+          else if (row.type !== key) warn(`${raw || 'paleta'} ${Math.round(pw)} kg przekracza limit typu — liczona jako „${typeLabel(D, row.type)}”`);
+          out.lines.push({ label: `${q} × ${raw || '?'} ${fmtKg(pw)} → ${typeLabel(D, row.type)} do ${row.max} kg`, amount: r2(row.price * q), adr: !!(p.adr || inp.adr) });
+        }
+        break;
+      }
+      case 'hourly': {
+        const v = D.vehicles[inp.vehicle | 0], h = Number(inp.hours) || 0;
+        if (!v) { err('Wybierz pojazd'); break; }
+        if (!h) { err('Podaj liczbę godzin'); break; }
+        out.lines.push({ label: `${v.label}: ${h} h × ${v.rate} zł`, amount: r2(v.rate * h), adr: !!inp.adr });
+        break;
+      }
+      case 'flat': {
+        const v = D.vehicles[inp.vehicle | 0];
+        if (!v) { err('Wybierz pojazd'); break; }
+        out.lines.push({ label: v.label, amount: v.price, adr: !!inp.adr });
+        break;
+      }
+      default: err('Nieznany silnik: ' + section.engine);
+    }
+    return out;
+  }
+  const typeLabel = (D, k) => (D.types.find(t => t.key === k) || {}).label || k;
+  const fmtKg = w => (Math.round(w * 10) / 10).toString().replace('.', ',') + ' kg';
+
+  /* Pełna wycena: podstawa + dodatki + dodatek drogowy + korekta paliwowa.
+     ctx = {date:'YYYY-MM-DD', surcharge:{fuel, road, month, note}} */
+  function quote(list, sectionId, inp, ctx) {
+    const section = list.sections.find(s => s.id === sectionId) || list.sections[0];
+    const b = baseOf(section, inp);
+    const base = r2(b.lines.reduce((s, l) => s + l.amount, 0));
+    const month = ctx && ctx.date ? Number(ctx.date.slice(5, 7)) : (new Date().getMonth() + 1);
+    const extras = [];
+    for (const e of list.extras || []) {
+      if (e.sections && !e.sections.includes(section.id)) continue;
+      let on = false, basis = 0;
+      if (e.trigger === 'adr') { basis = b.lines.filter(l => l.adr).reduce((s, l) => s + l.amount, 0); on = basis > 0; }
+      else if (e.trigger === 'temp') { on = !!inp.temp && (!e.months || !e.months.length || e.months.includes(month)); basis = base; if (inp.temp && !on) b.info.push(`${e.label}: poza okresem naliczania`); }
+      else if (e.trigger === 'always') { on = true; basis = base; }
+      if (on) extras.push({ label: e.label, pct: e.pct, amount: r2(basis * e.pct / 100) });
+    }
+    const subtotal = r2(base + extras.reduce((s, e) => s + e.amount, 0));
+    const sc = list.surcharge || {}, S = (ctx && ctx.surcharge) || {};
+    // wszystkie opłaty dodatkowe liczone od podstawy
+    const road = sc.road && S.road != null ? { pct: S.road, amount: r2(base * S.road / 100) } : null;
+    const fuel = sc.fuel && S.fuel != null ? { pct: S.fuel, amount: r2(base * S.fuel / 100) } : null;
+    if ((sc.road && S.road == null) || (sc.fuel && S.fuel == null)) b.warnings.push(`Brak stawek dopłat ${sc.provider || ''} na ${ctx && ctx.date ? ctx.date.slice(0, 7) : 'ten miesiąc'}`);
+    if (S.note) b.info.push(S.note);
+    const total = r2(subtotal + (road ? road.amount : 0) + (fuel ? fuel.amount : 0));
+    return { section, lines: b.lines, base, extras, subtotal, road, fuel, total, errors: b.errors, warnings: b.warnings, info: b.info, ok: !b.errors.length };
+  }
+
+  /* Stawki dopłat dla dostawcy i miesiąca (z cofnięciem do ostatniego znanego miesiąca). */
+  function surchargeFor(rates, provider, ym) {
+    if (!provider) return {};
+    const own = rates.filter(r => r.provider === provider).sort((a, b) => a.month < b.month ? 1 : -1);
+    const exact = own.find(r => r.month === ym);
+    if (exact) return { fuel: num(exact.fuel), road: num(exact.road), month: ym };
+    const prev = own.find(r => r.month < ym);
+    if (prev) return { fuel: num(prev.fuel), road: num(prev.road), month: prev.month, note: `Dopłaty ${provider}: brak stawek na ${ym}, użyto ${prev.month}` };
+    const next = own.slice().reverse().find(r => r.month > ym && (r.fuel != null || r.road != null));
+    if (next) return { fuel: num(next.fuel), road: num(next.road), month: next.month, note: `Dopłaty ${provider}: brak stawek na ${ym}, użyto ${next.month}` };
+    return {};
+  }
+  const num = v => (v === '' || v == null || isNaN(Number(v)) ? null : Number(v));
+
+  /* Odczyt wiersza TMS -> dane wejściowe */
+  const TEMP_RE = /izoterm|terma|temp\s*\+|przemarz/i;
+
+  window.ENGINE = { quote, baseOf, surchargeFor, ENGINES, TEMP_RE, r2 };
+})();

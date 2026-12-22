@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cennik transportowy</title>
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#1240e0">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+@font-face{font-family:'Inter';font-weight:100 900;font-display:swap;src:url(inter-latin-wght-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215}
+@font-face{font-family:'Inter';font-weight:100 900;font-display:swap;src:url(inter-latin-ext-wght-normal.woff2) format('woff2');unicode-range:U+0100-0130,U+0132-0151,U+0154-02BA,U+1E00-1E9F,U+20A0-20AB,U+20AD-20C0,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:'Space Grotesk';font-weight:300 700;font-display:swap;src:url(space-grotesk-latin-wght-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215}
+@font-face{font-family:'Space Grotesk';font-weight:300 700;font-display:swap;src:url(space-grotesk-latin-ext-wght-normal.woff2) format('woff2');unicode-range:U+0100-0130,U+0132-0151,U+0154-02BA,U+1E00-1E9F,U+20A0-20AB,U+20AD-20C0,U+2C60-2C7F,U+A720-A7FF}
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0a0d18);--ink:light-dark(#0b0f1a,#e8ecf8);--mut:light-dark(#5b6478,#9aa4bd);--zone:light-dark(#eef2ff,#121a33);--line:light-dark(#d5dcef,#26304d);--cob:#1240e0;--cobi:light-dark(#1240e0,#7d9bff);--ok:light-dark(#0b7a3b,#5fd38f);--warn:light-dark(#a55a00,#ffb54d);--bad:light-dark(#c4162a,#ff6b7a);--chg:light-dark(#fff1a8,#4a3d00)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,h4{font-family:"Space Grotesk",Inter,sans-serif;line-height:1.1;margin:0}
+button,input,select,textarea{font:inherit;color:inherit}
+input,select,textarea{font-size:16px;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:9px 10px;min-height:44px;width:100%}
+input:focus-visible,select:focus-visible,button:focus-visible,textarea:focus-visible{outline:2px solid var(--cobi);outline-offset:1px}
+button{cursor:pointer;border:1px solid var(--cobi);background:transparent;color:var(--cobi);border-radius:6px;padding:9px 14px;min-height:44px;font-weight:600}
+button.pri{background:var(--cob);color:#fff;border-color:var(--cob)}
+button:disabled{opacity:.45;cursor:default}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+th{font-weight:600;color:var(--mut);font-size:13px;white-space:nowrap}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.mut{color:var(--mut)}.small{font-size:13px}.bad{color:var(--bad)}.warn{color:var(--warn)}.ok{color:var(--ok)}
+.chg{background:var(--chg)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<style>
+header{background:var(--cob);color:#fff}
+.hin{max-width:1240px;margin:auto;padding:14px 16px 0;display:flex;flex-wrap:wrap;gap:8px 20px;align-items:flex-end;justify-content:space-between}
+header h1{font-size:clamp(24px,4vw,34px);padding-bottom:12px}
+header h1 small{display:block;font:500 13px Inter,sans-serif;opacity:.8;margin-top:4px}
+nav{display:flex;gap:2px;overflow-x:auto}
+nav button{border:0;border-radius:6px 6px 0 0;color:#fff;background:transparent;opacity:.85;white-space:nowrap}
+nav button[aria-selected=true]{background:var(--bg);color:var(--cobi);opacity:1}
+nav button{flex:none}@media(max-width:600px){nav{width:100%}nav button{padding:9px 7px;font-size:14px}}
+#status{max-width:1240px;margin:auto;padding:6px 16px 0;font-size:13px}
+@media(max-width:899px){.desk{display:none!important}}
+</style>
+<header><div class="hin">
+  <h1>Cennik transportowy<small id="sub">Ładowanie cenników…</small></h1>
+  <nav role="tablist">
+    <button role="tab" data-v="calc" aria-selected="true">Kalkulator</button>
+    <button role="tab" data-v="tms" aria-selected="false">Import TMS</button>
+    <button role="tab" data-v="lists" aria-selected="false">Cenniki</button>
+    <button role="tab" data-v="rates" aria-selected="false">Dopłaty</button>
+    <button role="tab" data-v="dane" aria-selected="false">Dane</button>
+    <button role="tab" data-v="upd" class="desk" aria-selected="false">Aktualizacja</button>
+  </nav>
+</div></header>
+<div id="banner" hidden></div>
+<div id="status" class="mut"></div>
+
+<style>
+main{max-width:1240px;margin:auto;padding:18px 16px 60px}
+section.view{display:none}section.view.on{display:block}
+.grid2{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:24px;align-items:start}
+@media(max-width:820px){.grid2{grid-template-columns:minmax(0,1fr)}}
+.panel{border:1px solid var(--line);border-radius:10px;padding:18px}
+.zone{background:var(--zone);border-radius:10px;padding:18px}
+.f{display:grid;gap:4px;margin-bottom:12px}.f>span{font-size:13px;color:var(--mut);font-weight:500}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:end}.row>.f{flex:1 1 140px}
+.seg{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
+.seg button{font-weight:500;padding:8px 12px}.seg button[aria-pressed=true]{background:var(--cob);color:#fff}
+.chk{display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer}.chk input{width:20px;min-height:20px;height:20px;margin:0}
+.big{font:700 clamp(40px,7vw,60px)/1 "Space Grotesk",sans-serif;color:var(--cobi);font-variant-numeric:tabular-nums}
+.hl,.res tr.hl td{background:var(--chg);font-weight:600}.res tr.hl td{padding-inline:6px}
+.res td{border:0;padding:5px 0}.res td.n{padding-left:12px}.res tr.tot td{border-top:1px solid var(--line);font-weight:600;padding-top:8px}
+.pos{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,.7fr) minmax(0,1fr) auto auto;gap:8px;align-items:center;margin-bottom:8px}
+.pos .x{min-width:44px;padding:0}
+.msg{font-size:14px;margin:6px 0}
+</style>
+<main>
+<section class="view on" id="v-calc">
+  <div class="grid2">
+    <div class="panel">
+      <div class="f"><span>Cennik</span><select id="c-list"></select></div>
+      <div class="seg" id="c-secs"></div>
+      <div id="c-form"></div>
+      <div class="row">
+        <label class="f"><span>Data transportu (stawki dopłat)</span><input type="date" id="c-date"></label>
+      </div>
+      <div id="c-flags" class="row"></div>
+    </div>
+    <div class="zone" id="c-out"><p class="mut">Wybierz cennik i uzupełnij dane.</p></div>
+  </div>
+</section>
+
+<style>
+.drop{display:block;border:2px dashed var(--cobi);border-radius:10px;padding:28px 18px;text-align:center;background:var(--zone);cursor:pointer}
+.drop.hot{background:var(--chg)}
+.drop strong{font-family:"Space Grotesk",sans-serif;font-size:20px;display:block;margin-bottom:4px}
+.sum{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0}
+.sum div{background:var(--zone);border-radius:8px;padding:10px 14px;flex:1 1 170px}
+.sum b{display:block;font:700 24px "Space Grotesk",sans-serif;font-variant-numeric:tabular-nums}
+#t-table td input[type=number]{width:76px;min-height:34px;padding:4px 6px;font-size:14px}
+#t-table td input[type=checkbox]{width:20px;min-height:20px}
+#t-table tr.err td{background:light-dark(#fff0f1,#2a0d12)}
+.tool{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+</style>
+<section class="view" id="v-tms">
+  <label class="drop" id="t-drop"><strong>Wklej plik z TMS</strong><span class="mut">Przeciągnij tu eksport .xls/.xlsx albo kliknij, aby wybrać. Wiersze zostaną dopasowane do cenników po kodzie MWS.</span>
+    <input type="file" id="t-file" accept=".xls,.xlsx,.csv" hidden></label>
+  <div id="t-out"></div>
+</section>
+
+<style>
+.lists{display:grid;grid-template-columns:minmax(0,260px) minmax(0,1fr);gap:24px;align-items:start}
+@media(max-width:820px){.lists{grid-template-columns:minmax(0,1fr)}}
+.lcard{display:block;width:100%;text-align:left;margin-bottom:8px;color:var(--ink);border-color:var(--line);font-weight:400}
+.lcard b{font-family:"Space Grotesk",sans-serif;font-size:18px;color:var(--cobi)}
+.lcard[aria-pressed=true]{border-color:var(--cobi);background:var(--zone)}
+.sect{margin:22px 0}.sect h4{font-size:17px;margin-bottom:8px}
+[hidden]{display:none!important}
+td input.ed.t{width:100%;min-width:130px;text-align:left}
+#banner{max-width:1240px;margin:10px auto 0;padding:8px 16px;background:var(--chg);font-size:14px}#banner button{min-height:36px;padding:4px 12px;margin-left:8px}
+#login{position:fixed;inset:0;background:var(--cob);display:grid;place-items:center;z-index:20;padding:16px}#login form{background:var(--bg);border-radius:10px;padding:24px;width:100%;max-width:400px}
+td input.ed{min-height:30px;padding:2px 4px;width:78px;font-size:14px;text-align:right}
+</style>
+<section class="view" id="v-lists"><div class="lists"><div id="l-nav"></div><div id="l-body"></div></div></section>
+
+<section class="view" id="v-rates">
+  <div class="grid2">
+    <div>
+      <h2 style="font-size:24px">Dopłaty miesięczne</h2>
+      <p class="mut small">Procent korekty paliwowej i dodatku drogowego dla każdego dostawcy wskaźników. Cennik bierze stawki z miesiąca transportu; gdy ich brak — z ostatniego wpisanego miesiąca.</p>
+      <div id="r-table"></div>
+    </div>
+    <div class="zone">
+      <h3>Odległości</h3>
+      <p class="mut small">Km dla cenników „waga × odległość” są szacowane z miejscowości i kodu pocztowego (linia prosta × współczynnik). Poprawione wartości są zapamiętywane dla kodu.</p>
+      <div class="row">
+        <label class="f"><span>Miejsce załadunku</span><select id="r-origin"><option value="KOP">Kopytów 44G (hala DC6)</option><option value="MAC">Macierzysz, Sławęcińska 14</option></select></label>
+        <label class="f"><span>Współczynnik drogowy</span><input id="r-factor" type="number" step="0.01" min="1" max="2"></label>
+      </div>
+      <div id="r-km"></div>
+    </div>
+  </div>
+</section>
+
+<section class="view" id="v-upd">
+  <label class="drop" id="u-drop"><strong>Wgraj nowy cennik</strong><span class="mut">Excel lub Word: program rozpozna klienta, pokaże zmiany i poprosi o akceptację. Zrzut ekranu lub skan: pokaże obraz obok tabeli do przepisania stawek.</span>
+    <input type="file" id="u-file" accept=".xls,.xlsx,.docx,.png,.jpg,.jpeg,.webp,.gif,.txt,.csv" hidden></label>
+  <div class="tool"><button id="u-blank">Nowy cennik bez pliku</button></div>
+  <div id="u-out"></div>
+</section>
+
+<section class="view" id="v-dane">
+  <div class="grid2">
+    <div class="panel"><h2 style="font-size:24px">Dane</h2>
+      <div id="d-state" style="margin:12px 0"></div>
+      <div class="tool"><button data-d="sync">Sprawdź GitHub teraz</button></div>
+      <p id="d-msg" class="msg warn" role="status"></p>
+      <h3 style="margin:20px 0 8px">Eksport</h3>
+      <p class="mut small">Tworzy zaszyfrowany plik dane.json z cennikami, dopłatami i zapamiętanymi km. Wgraj go do repozytorium w miejsce poprzedniego.</p>
+      <label class="f"><span>Nowe hasło (puste = zostaje obecne)</span><input id="d-pass" type="password" autocomplete="new-password"></label>
+      <button class="pri" data-d="export">Eksportuj dane.json</button>
+      <h3 style="margin:24px 0 8px">Wczytaj z pliku</h3>
+      <p class="mut small">Zastępuje dane na tym urządzeniu.</p>
+      <label class="f"><span>Plik dane.json</span><input id="d-file" type="file" accept=".json,application/json"></label>
+      <button data-d="wipe" style="color:var(--bad);border-color:var(--bad)">Usuń dane z tego urządzenia</button>
+      <p id="d-wipe" hidden>Znikną też niewyeksportowane zmiany. <button data-d="wipe2">Tak, usuń</button></p>
+    </div>
+    <div class="zone"><h3>Jak zaktualizować telefon</h3>
+      <ol style="padding-left:20px"><li>Zmień cennik lub dopłaty na komputerze.</li><li>Kliknij „Eksportuj dane.json”.</li><li>W repozytorium na GitHub wybierz Add file → Upload files, przeciągnij dane.json i kliknij Commit changes.</li><li>Po paru minutach otwórz aplikację na telefonie. Dane pobiorą się same.</li></ol>
+      <p class="mut small">Hasło i odszyfrowane dane są pamiętane na tym urządzeniu. Na cudzym komputerze usuń je po pracy.</p></div>
+  </div>
+</section>
+<div id="dlg"></div>
+</main>
+<div id="login" hidden><form id="g-form"><h2 style="font-size:26px;margin-bottom:14px">Cennik transportowy</h2>
+  <div id="g-pass-row"><label class="f"><span>Hasło</span><input id="g-pass" type="password" autocomplete="current-password"></label><button class="pri" id="g-go">Otwórz</button></div>
+  <div id="g-file-row" hidden><label class="f"><span>Plik dane.json</span><input id="g-file" type="file" accept=".json,application/json"></label></div>
+  <p id="g-msg" class="msg warn" role="status"></p><button type="button" id="g-back" hidden>Wróć do aplikacji</button></form></div>
+
+<script src="xlsx.full.min.js"></script>
+<script src="jszip.min.js"></script>
+<script src="geo.js"></script>
+<script src="engine.js"></script>
+<script src="tms.js"></script>
+<script src="store.js"></script>
+<script src="app.js"></script>
+<script src="dane-ui.js"></script>
+</body>
+</html>
