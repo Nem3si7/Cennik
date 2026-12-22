@@ -7,6 +7,8 @@
     palletType: 'Rodzaj palety + waga',
     palletKm: 'Liczba palet × odległość',
     palletZone: 'Liczba palet i strefa',
+    zip: 'Waga × kod pocztowy',
+    dedicated: 'Stawka za km i godziny',
     hourly: 'Stawka godzinowa',
     flat: 'Stawka za kurs'
   };
@@ -65,7 +67,7 @@
           }
           if (!row) { row = D.rows.reduce((a, b) => (b.price > a.price ? b : a)); warn(`Paleta ${Math.round(pw)} kg przekracza limit cennika (${row.max} kg) — przyjęto najwyższą stawkę`); }
           else if (row.type !== key) warn(`${raw || 'paleta'} ${Math.round(pw)} kg przekracza limit typu — liczona jako „${typeLabel(D, row.type)}”`);
-          out.lines.push({ label: `${q} × ${raw || '?'} ${fmtKg(pw)} → ${typeLabel(D, row.type)} do ${row.max} kg`, amount: r2(row.price * q), adr: !!(p.adr || inp.adr) });
+          out.lines.push({ label: `${q} × ${raw || '?'} ${fmtKg(pw)} → ${typeLabel(D, row.type)} ${row.max >= 99999 ? 'ponad najwyższy próg' : `do ${row.max} kg`}`, amount: r2(row.price * q), adr: !!(p.adr || inp.adr) });
         }
         break;
       }
@@ -83,6 +85,7 @@
         if (li >= 0) { out.lines.push({ label: `Przesyłka ${fmtKg(total)} → do ${L.max[li]} kg, ${kmTxt}`, amount: L.prices[li][c], adr: !!inp.adr || ps.some(p => p.adr) }); break; }
         for (const p of ps) {
           const q = Math.max(1, Math.round(p.qty || 1)), pw = (Number(p.weight) || 0) / q, raw = (p.type || '').toUpperCase();
+          if (D.none && D.none.includes(raw)) { err('Cennik nie ma stawki za paczkę'); break; }
           const key = D.types ? (D.types.some(t => t.key === raw) ? raw : (D.map[raw] ?? D.map[''])) : null;
           let t = D.tables.find(t => (!t.types || t.types.includes(key)) && (!t.maxW || pw <= t.maxW));
           if (!t) { t = D.tables[D.tables.length - 1]; warn(`Paleta ${Math.round(pw)} kg przekracza ${t.maxW} kg — liczona wg „${t.label}”`); }
@@ -106,6 +109,26 @@
           if (pw > D.maxW) warn(`Paleta ${Math.round(pw)} kg — cennik obejmuje palety do ${D.maxW} kg`);
           out.lines.push({ label: `${q} × ${p.type || 'paleta'} ${fmtKg(pw)} → ${z.label}, ${r.to >= 999 ? 'od ' + r.from : r.from + '–' + r.to} pal.`, amount: r2(r.price * q), adr: !!(p.adr || inp.adr) });
         }
+        break;
+      }
+      /* Cena za przesyłkę: łączna waga × dwie pierwsze cyfry kodu pocztowego. */
+      case 'zip': {
+        const f = inp.caps && D.capsFactor ? D.capsFactor : 1, w = Math.ceil((Number(inp.weight) || 0) * f), z = String(inp.code || '').replace(/\D/g, '').slice(0, 2);
+        if (!w) { err('Brak wagi'); break; }
+        if (z.length < 2) { err('Brak kodu pocztowego'); break; }
+        const r = D.codes.indexOf(z), c = band(D.wBands, w);
+        if (r < 0) { err(`Brak strefy ${z} w cenniku`); break; }
+        if (c < 0) { err(`Waga ${w} kg poza cennikiem (maks. ${D.wBands[D.wBands.length - 1][1]} kg)`); break; }
+        if (f > 1) out.info.push(`Kapsułki: waga ${fmtKg(Number(inp.weight))} × ${f} = ${w} kg`);
+        out.lines.push({ label: `Strefa ${z}, ${D.wBands[c][0]}–${D.wBands[c][1]} kg${f > 1 ? ` (kapsułki, waga × ${f})` : ''}`, amount: D.prices[r][c], adr: !!inp.adr || (inp.positions || []).some(p => p.adr) });
+        break;
+      }
+      case 'dedicated': {
+        const v = D.vehicles[inp.vehicle | 0], km = Number(inp.km) || 0, h = Number(inp.hours) || 0;
+        if (!v) { err('Wybierz pojazd'); break; }
+        if (km && v.km) out.lines.push({ label: `${v.label}: ${km} km × ${String(v.km).replace('.', ',')} zł`, amount: r2(km * v.km), adr: !!inp.adr });
+        if (h && v.hour) out.lines.push({ label: `${v.label}: ${h} h × ${String(v.hour).replace('.', ',')} zł`, amount: r2(h * v.hour), adr: !!inp.adr });
+        if (!out.lines.length) err(D.vehicles.some(x => x.hour) ? 'Podaj km lub liczbę godzin' : 'Podaj liczbę km');
         break;
       }
       case 'hourly': {
@@ -141,19 +164,20 @@
       if (e.sections && !e.sections.includes(section.id)) { if ((e.trigger === 'temp' && inp.temp) || (e.trigger === 'adr' && b.lines.some(l => l.adr))) b.info.push(`${e.label}: tabela „${section.label}” nie przewiduje tej dopłaty`); continue; }
       let on = false, basis = 0;
       if (e.trigger === 'adr') { basis = b.lines.filter(l => l.adr).reduce((s, l) => s + l.amount, 0); on = basis > 0; }
-      else if (e.trigger === 'temp') { on = !!inp.temp && (!e.months || !e.months.length || e.months.includes(month)); basis = base + (e.compound ? extras.reduce((s, x) => s + x.amount, 0) : 0); if (inp.temp && !on) b.info.push(`${e.label}: poza okresem naliczania`); }
+      else if (e.trigger === 'temp') { on = !!inp.temp && !(e.exclusive && extras.length) && (!e.months || !e.months.length || e.months.includes(month)); basis = base + (e.compound ? extras.reduce((s, x) => s + x.amount, 0) : 0); if (inp.temp && !on && !(e.exclusive && extras.length)) b.info.push(`${e.label}: poza okresem naliczania`); }
       else if (e.trigger === 'always') { on = true; basis = base; }
       if (on) extras.push({ label: e.label, pct: e.pct, amount: r2(basis * e.pct / 100) });
     }
     const subtotal = r2(base + extras.reduce((s, e) => s + e.amount, 0));
     const sc = list.surcharge || {}, S = (ctx && ctx.surcharge) || {};
-    // wszystkie opłaty dodatkowe liczone od podstawy
-    const road = sc.road && S.road != null ? { pct: S.road, amount: r2(base * S.road / 100) } : null;
-    const fuel = sc.fuel && S.fuel != null ? { pct: S.fuel, amount: r2(base * S.fuel / 100) } : null;
+    // opłaty dodatkowe od podstawy, chyba że cennik liczy je od kwoty z ADR/temp. (onExtras)
+    const sb = sc.onExtras ? subtotal : base;
+    const road = sc.road && S.road != null ? { pct: S.road, amount: r2(sb * S.road / 100) } : null;
+    const fuel = sc.fuel && S.fuel != null ? { pct: S.fuel, amount: r2(sb * S.fuel / 100) } : null;
     if ((sc.road && S.road == null) || (sc.fuel && S.fuel == null)) b.warnings.push(`Brak stawek dopłat ${sc.provider || ''} na ${ctx && ctx.date ? ctx.date.slice(0, 7) : 'ten miesiąc'}`);
     if (S.note) b.info.push(S.note);
     const total = r2(subtotal + (road ? road.amount : 0) + (fuel ? fuel.amount : 0));
-    return { section, lines: b.lines, base, extras, subtotal, road, fuel, total, errors: b.errors, warnings: b.warnings, info: b.info, ok: !b.errors.length };
+    return { section, lines: b.lines, base, extras, subtotal, surBase: sb, road, fuel, total, errors: b.errors, warnings: b.warnings, info: b.info, ok: !b.errors.length };
   }
 
   /* Stawki dopłat dla dostawcy i miesiąca (z cofnięciem do ostatniego znanego miesiąca). */

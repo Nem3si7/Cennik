@@ -80,6 +80,7 @@ function renderCalcForm() {
   const l = listById(C.listId), F = $('c-form');
   if (!l) { F.innerHTML = ''; $('c-secs').innerHTML = ''; $('c-flags').innerHTML = ''; calcOut(); return; }
   const s = curSec(l);
+  if (s.data.vehicles && !(C.vehicle < s.data.vehicles.length)) C.vehicle = 0;
   $('c-secs').innerHTML = l.sections.length > 1 ? l.sections.map(x => `<button data-s="${esc(x.id)}" aria-pressed="${x.id === s.id}">${esc(x.label)}</button>`).join('') : '';
   let h = '';
   if (s.engine === 'matrix') {
@@ -102,6 +103,15 @@ function renderCalcForm() {
         <label class="chk small"><input data-k="adr" type="checkbox" ${p.adr ? 'checked' : ''}>ADR</label>
         <button class="x" data-del="${i}" aria-label="Usuń pozycję" ${C.positions.length < 2 ? 'disabled' : ''}>×</button></div>`).join('') +
       `</div><button id="c-add">+ Dodaj pozycję</button>`;
+  } else if (s.engine === 'zip') {
+    h = `<div class="row"><label class="f"><span>Waga łączna [kg]</span><input id="c-weight" type="number" inputmode="decimal" min="0" value="${esc(C.weight)}"></label>
+      <label class="f"><span>Kod pocztowy (wystarczą 2 cyfry)</span><input id="c-code" inputmode="numeric" placeholder="np. 31-481" value="${esc(C.code)}"></label></div>
+      ${s.data.capsFactor ? `<label class="chk"><input type="checkbox" id="c-caps" ${C.caps ? 'checked' : ''}>Kapsułki (waga × ${s.data.capsFactor})</label>` : ''}`;
+  } else if (s.engine === 'dedicated') {
+    const hr = s.data.vehicles.some(v => v.hour), money = v => String(v).replace('.', ',');
+    h = `<label class="f"><span>Pojazd / ładowność</span><select id="c-veh">${s.data.vehicles.map((v, i) => `<option value="${i}" ${C.vehicle == i ? 'selected' : ''}>${esc(v.label)} — ${[v.km && money(v.km) + ' zł/km', v.hour && money(v.hour) + ' zł/h'].filter(Boolean).join(', ')}</option>`).join('')}</select></label>
+      <div class="row"><label class="f"><span>Kilometry</span><input id="c-km" type="number" inputmode="numeric" min="0" value="${esc(C.km)}"></label>
+      ${hr ? `<label class="f"><span>Godziny</span><input id="c-hours" type="number" min="0" step="0.5" inputmode="decimal" value="${esc(C.hours)}"></label>` : ''}</div>`;
   } else if (s.engine === 'hourly') {
     h = `<label class="f"><span>Pojazd / ładowność</span><select id="c-veh">${s.data.vehicles.map((v, i) => `<option value="${i}" ${C.vehicle == i ? 'selected' : ''}>${esc(v.label)} — ${zl(v.rate)} zł/h</option>`).join('')}</select></label>
       <div class="row">${s.data.presets && s.data.presets.length ? `<label class="f"><span>Kierunek (czas wg cennika)</span><select id="c-pre"><option value="">— wpisz godziny —</option>${s.data.presets.map((p, i) => `<option value="${i}" ${C.preset === String(i) ? 'selected' : ''}>${esc(p.label)} — ${esc(p.hours)} h</option>`).join('')}</select></label>` : ''}
@@ -132,6 +142,7 @@ $('v-calc').addEventListener('input', e => {
 $('v-calc').addEventListener('change', e => {
   const t = e.target, l = listById(C.listId); if (!l) return;
   if (t.id === 'c-veh') C.vehicle = +t.value;
+  else if (t.id === 'c-caps') C.caps = t.checked;
   else if (t.id === 'c-zone') C.zone = +t.value;
   else if (t.id === 'c-pre') { C.preset = t.value; if (t.value !== '') { C.hours = String(curSec(l).data.presets[+t.value].hours); $('c-hours').value = C.hours; } }
   else if (t.id === 'c-adr') C.adr = t.checked; else if (t.id === 'c-temp') C.temp = t.checked;
@@ -156,8 +167,9 @@ $('v-calc').addEventListener('click', e => {
 });
 function calcInput(l, s) {
   const pos = C.positions.map(p => ({ type: p.type, qty: pnum(p.qty) || 1, weight: pnum(p.weight) || 0, adr: !!p.adr }));
-  return { weight: pnum(C.weight), km: pnum(C.km), parcel: C.parcel === 'yes' ? true : false, positions: s.engine === 'matrix' ? [] : pos, zone: s.engine === 'palletZone' ? Math.min(C.zone | 0, s.data.zones.length - 1) : null, vehicle: C.vehicle, hours: pnum(C.hours), adr: !PAL.includes(s.engine) && !!C.adr, temp: !!C.temp };
+  return { weight: pnum(C.weight), km: pnum(C.km), parcel: C.parcel === 'yes' ? true : false, positions: PAL.includes(s.engine) ? pos : [], code: C.code, caps: !!C.caps, zone: s.engine === 'palletZone' ? Math.min(C.zone | 0, s.data.zones.length - 1) : null, vehicle: C.vehicle, hours: pnum(C.hours), adr: !PAL.includes(s.engine) && !!C.adr && (l.extras || []).some(e => e.trigger === 'adr'), temp: !!C.temp };
 }
+const surTxt = sc => (sc.road && sc.fuel ? 'z dodatkiem drogowym i korektą paliwową' : sc.road ? 'z dodatkiem drogowym' : 'z korektą paliwową');
 function quoteHtml(q, list) {
   const lines = q.lines.map(x => `<tr><td class="small mut">${esc(x.label)}${x.adr ? ' · ADR' : ''}</td><td class="n small">${zl(x.amount)}</td></tr>`).join('');
   const ex = q.extras.map(x => `<tr class="hl"><td>${esc(x.label)} +${esc(x.pct)}%</td><td class="n">${zl(x.amount)}</td></tr>`).join('');
@@ -166,8 +178,8 @@ function quoteHtml(q, list) {
   const fu = sc.fuel ? `<tr class="small mut"><td>Korekta paliwowa ${q.fuel ? esc(q.fuel.pct) + '%' : '<span class="warn">(brak stawki)</span>'}</td><td class="n">${q.fuel ? zl(q.fuel.amount) : '—'}</td></tr>` : '';
   return `<table class="res"><tr><td><b>Podstawa</b></td><td class="n"><b>${zl(q.base)}</b></td></tr>${lines}${ex}
     <tr class="tot hl"><td>Kwota${ex ? ' z dopłatami ' + q.extras.map(x => esc(x.label.split(' ')[0])).join(' + ') : ''}</td><td class="n">${zl(q.subtotal)} zł</td></tr>
-    ${rd || fu ? `<tr class="small mut"><td colspan="2" style="padding-top:12px">Dopłaty liczone od podstawy (${zl(q.base)} zł):</td></tr>${rd}${fu}
-    <tr class="small mut"><td>Z dodatkiem drogowym i korektą paliwową</td><td class="n">${zl(q.total)} zł</td></tr>` : ''}</table>`;
+    ${rd || fu ? `<tr class="small mut"><td colspan="2" style="padding-top:12px">Dopłaty liczone od ${q.surBase === q.base ? 'podstawy' : 'kwoty z ADR / temperaturą'} (${zl(q.surBase)} zł):</td></tr>${rd}${fu}
+    <tr class="small mut"><td>${surTxt(sc).replace(/^z/, 'Z')}</td><td class="n">${zl(q.total)} zł</td></tr>` : ''}</table>`;
 }
 function calcOut() {
   const O = $('c-out'), l = listById(C.listId);
@@ -178,7 +190,7 @@ function calcOut() {
   const scTxt = sc.provider ? `Dopłaty wg ${esc(sc.provider)}: ${[sc.road && 'dodatek drogowy', sc.fuel && 'korekta paliwowa'].filter(Boolean).join(' + ') || 'brak'}` : 'Bez dopłat';
   if (!q.ok) { O.innerHTML = `<p class="mut small">${esc(l.name)} · ${esc(s.label)}</p><p class="msg">${q.errors.map(esc).join('<br>')}</p>`; return; }
   O.innerHTML = `<p class="mut small" style="margin:0 0 6px">${esc(l.name)} · ${esc(s.label)}</p>
-    <div class="big">${zl(q.subtotal)} zł</div><p class="mut small" style="margin:4px 0 14px">netto${q.extras.length ? ', z dopłatami ' + q.extras.map(x => esc(x.label.split(' ')[0])).join(' + ') : ''} · z dodatkiem drogowym i korektą: ${zl(q.total)} zł · ${scTxt}</p>
+    <div class="big">${zl(q.subtotal)} zł</div><p class="mut small" style="margin:4px 0 14px">netto${q.extras.length ? ', z dopłatami ' + q.extras.map(x => esc(x.label.split(' ')[0])).join(' + ') : ''} ${sc.provider && (sc.road || sc.fuel) ? `· ${surTxt(sc)}: ${zl(q.total)} zł ` : ''}· ${scTxt}</p>
     ${quoteHtml(q, l)}
     ${q.warnings.map(w => `<p class="msg warn">${esc(w)}</p>`).join('')}${q.info.map(w => `<p class="msg mut small">${esc(w)}</p>`).join('')}
     <button id="c-copy" style="margin-top:10px">Kopiuj wynik</button>`;
@@ -216,17 +228,22 @@ function tmsRowCalc(r) {
   if (!l) return;
   const s = l.sections.find(x => x.tms) || l.sections[0]; r.sec = s;
   const o = S.tms.over[r.i] || {};
-  const adr = o.adr ?? r.adr, temp = o.temp ?? r.temp;
-  const inp = { weight: r.wsum, positions: r.positions.map(p => ({ ...p, adr: o.adr === false ? false : p.adr || (o.adr === true) })), adr: s.engine === 'matrix' ? adr : false, temp };
+  const said = r.notes + ' ' + r.mag, autoTemp = l.tempMatch ? new RegExp(l.tempMatch, 'i').test(said) : r.temp;
+  const adr = o.adr ?? r.adr, temp = o.temp ?? autoTemp;
+  const inp = { weight: r.wsum, positions: r.positions.map(p => ({ ...p, adr: o.adr === false ? false : p.adr || (o.adr === true) })), adr: s.engine === 'matrix' || s.engine === 'zip' ? adr : false, temp, caps: /\bKAPS/i.test(r.notes) };
+  if (s.engine === 'zip') inp.positions.forEach(p => { p.adr = false; });
+  const place = o.code ? G.locate(o.code, r.city, S.tms.year) : G.locate(r.codeRaw, r.city, S.tms.year), alts = typeof r.codeRaw === 'number' ? G.postalCandidates(r.codeRaw, S.tms.year) : [];
+  r.alts = alts.length > 1 && (o.code || !place.sure) ? alts : null;
   if (KM.includes(s.engine)) {
-    const p = G.locate(r.codeRaw, r.city, S.tms.year); r.code = p.code;
+    const p = place; r.code = p.code;
     const key = kmKey(p.code, r.city); r.kmKey = key;
     if (o.km != null) { r.km = o.km; r.kmHow = 'wpisane'; }
     else if (S.km[key]) { r.km = S.km[key].km; r.kmHow = 'zapamiętane'; }
     else { r.km = G.roadKm(ORIG[S.cfg.origin] || ORIG.KOP, p, S.cfg.factor); r.kmHow = 'szacunek: ' + p.how + (p.sure ? '' : ' (kod niepewny)'); }
     inp.km = r.km;
-  } else { r.code = G.locate(r.codeRaw, r.city, S.tms.year).code; inp.code = r.code; }
+  } else { r.code = place.code; inp.code = r.code; }
   r.q = E.quote(l, s.id, inp, ctxFor(l, r.date || today()));
+  if (r.alts && !o.code) r.q.warnings.push('Kod pocztowy zniekształcony przez Excel — wybierz właściwy');
   r.adrNow = adr; r.tempNow = temp;
 }
 function recomputeTms() { if (!S.tms) return; S.tms.rows.forEach(tmsRowCalc); renderTms(); }
@@ -253,9 +270,9 @@ function rowHtml(r) {
   const q = r.q;
   if (!r.list) return `<tr class="mut"><td>${esc(r.nr)}</td><td>${esc(r.date)}</td><td>${esc(r.mws)}</td><td>${esc(r.name)}</td><td>${esc(r.city)}</td><td class="small">${esc(posTxt(r))}</td><td class="n">${esc(r.wsum)}</td><td></td><td></td><td></td><td colspan="6" class="small">brak cennika dla „${esc(r.mws)}”</td></tr>`;
   const ex = q.extras.reduce((a, x) => a + x.amount, 0);
-  const notes = [...q.errors.map(x => `<span class="bad">${esc(x)}</span>`), ...q.warnings.filter(w => !/Brak stawek/.test(w)).map(x => `<span class="warn">${esc(x)}</span>`), r.notes ? `<span class="mut">${esc(r.notes)}</span>` : ''].filter(Boolean).join('<br>');
+  const notes = [...q.errors.map(x => `<span class="bad">${esc(x)}</span>`), ...q.info.filter(x => /^Kapsułki/.test(x)).map(x => `<span>${esc(x)}</span>`), ...q.warnings.filter(w => !/Brak stawek/.test(w)).map(x => `<span class="warn">${esc(x)}</span>`), r.notes ? `<span class="mut">${esc(r.notes)}</span>` : ''].filter(Boolean).join('<br>');
   const kmCell = KM.includes(r.sec.engine) ? `<input type="number" min="1" data-km="${r.i}" value="${esc(r.km ?? '')}" title="${esc(r.kmHow)}" aria-label="Km">` : '';
-  return `<tr data-r="${r.i}" class="${q.ok ? '' : 'err'}"><td>${esc(r.nr)}</td><td>${esc(r.date)}</td><td><b>${esc(r.list.short)}</b></td><td>${esc(r.name)}</td><td>${esc(r.code)} ${esc(r.city)}</td>
+  return `<tr data-r="${r.i}" class="${q.ok ? '' : 'err'}"><td>${esc(r.nr)}</td><td>${esc(r.date)}</td><td><b>${esc(r.list.short)}</b></td><td>${esc(r.name)}</td><td>${r.alts ? `<select data-zip="${r.i}" aria-label="Kod pocztowy" style="min-height:34px;padding:2px 4px;width:92px">${r.alts.map(z => `<option ${z === r.code ? 'selected' : ''}>${esc(z)}</option>`).join('')}</select>` : esc(r.code)} ${esc(r.city)}</td>
     <td class="small">${posHtml(r)}</td><td class="n">${esc(r.wsum)}</td>
     <td><input type="checkbox" data-adr="${r.i}" ${r.adrNow ? 'checked' : ''} aria-label="ADR"></td><td><input type="checkbox" data-temp="${r.i}" ${r.tempNow ? 'checked' : ''} aria-label="Temperatura"></td>
     <td class="n">${kmCell}</td><td class="n">${q.ok ? zl(q.base) : '—'}</td><td class="n${ex ? ' hl' : ''}">${ex ? zl(ex) : ''}</td><td class="n hl"><b>${q.ok ? zl(q.subtotal) : '—'}</b></td><td class="n small mut">${q.road ? zl(q.road.amount) : ''}</td><td class="n small mut">${q.fuel ? zl(q.fuel.amount) : ''}</td>
@@ -264,13 +281,14 @@ function rowHtml(r) {
 $('t-out').addEventListener('change', async e => {
   const t = e.target; if (!S.tms) return;
   if (t.id === 't-all') { S.showAll = t.checked; renderTms(); return; }
-  const i = +(t.dataset.km ?? t.dataset.adr ?? t.dataset.temp); if (isNaN(i)) return;
+  const i = +(t.dataset.km ?? t.dataset.adr ?? t.dataset.temp ?? t.dataset.zip); if (isNaN(i)) return;
   const o = S.tms.over[i] = S.tms.over[i] || {};
   const r = S.tms.rows.find(x => x.i === i);
   if (t.dataset.km != null) {
     const v = Math.round(pnum(t.value)); if (!v) return; o.km = v;
     if (r && r.kmKey) { S.km[r.kmKey] = { km: v, city: r.city, code: r.code || '', at: today() }; dbWrite('km/' + r.kmKey, S.km[r.kmKey]); }
-  } else if (t.dataset.adr != null) o.adr = t.checked; else o.temp = t.checked;
+  } else if (t.dataset.zip != null) o.code = t.value;
+  else if (t.dataset.adr != null) o.adr = t.checked; else o.temp = t.checked;
   recomputeTms();
 });
 $('t-out').addEventListener('click', async e => {
@@ -291,7 +309,7 @@ async function exportTms() {
     const x = T.rows.find(y => y.i === idx);
     if (!x || !x.list) return r;
     const q = x.q;
-    return [...r, x.list.short, x.km ?? '', q.ok ? q.base : '', q.extras.reduce((a, e) => a + e.amount, 0) || '', q.ok ? q.subtotal : '', q.road ? q.road.pct : '', q.road ? q.road.amount : '', q.fuel ? q.fuel.pct : '', q.fuel ? q.fuel.amount : '', q.ok ? q.total : '', [...q.errors, ...q.warnings].join('; ')];
+    return [...r, x.list.short, x.km ?? '', q.ok ? q.base : '', q.extras.reduce((a, e) => a + e.amount, 0) || '', q.ok ? q.subtotal : '', q.road ? q.road.pct : '', q.road ? q.road.amount : '', q.fuel ? q.fuel.pct : '', q.fuel ? q.fuel.amount : '', q.ok ? q.total : '', [...q.errors, ...q.warnings, ...q.info].join('; ')];
   });
   const ws = XLSX.utils.aoa_to_sheet(out); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Wycena');
   const data = new Uint8Array(XLSX.write(wb, { type: 'array', bookType: 'xlsx' }));
@@ -324,10 +342,15 @@ function secHtml(sec, diff, edit) {
   } else if (sec.engine === 'palletZone') {
     h = `<table style="max-width:560px"><thead><tr><th>Strefa</th><th>Palet w przesyłce</th><th class="n">Stawka zł</th></tr></thead><tbody>${D.zones.map((z, zi) => z.rows.map((r, i) => `<tr><td>${esc(z.label)}</td><td>${r.to >= 999 ? 'od ' + r.from : r.from + '–' + r.to}</td>${cell(D, `zones.${zi}.rows.${i}.price`, diff, edit)}</tr>`).join('')).join('')}<tr><td>Paczka</td><td>cała Polska</td>${cell(D, 'parcel.price', diff, edit)}</tr></tbody></table>` +
       D.zones.filter(z => z.prefixes).map(z => `<p class="small mut">${esc(z.label)}: kody ${esc(z.prefixes.join(', '))}${z.except ? ' bez ' + esc(z.except.map(x => x.slice(0, 2) + '-' + x.slice(2) + 'xx').join(', ')) : ''}</p>`).join('');
+  } else if (sec.engine === 'zip') {
+    h = `<p class="small mut">Cena za przesyłkę wg łącznej wagi i dwóch pierwszych cyfr kodu${D.capsFactor ? `. Kapsułki: waga × ${D.capsFactor}` : ''}</p><div class="scroll" style="max-height:70vh;overflow-y:auto"><table><thead><tr><th>kod \\ kg</th>${D.wBands.map(w => `<th class="n">${w[0]}–${w[1]}</th>`).join('')}</tr></thead><tbody>${D.codes.map((k, r) => `<tr><th>${esc(k)}</th>${D.wBands.map((w, c) => cell(D, `prices.${r}.${c}`, diff, edit)).join('')}</tr>`).join('')}</tbody></table></div>`;
+  } else if (sec.engine === 'dedicated') {
+    const hr = D.vehicles.some(v => v.hour), one = (v, i, k) => (v[k] ? cell(D, `vehicles.${i}.${k}`, diff, edit) : '<td class="n">—</td>');
+    h = `<table style="max-width:560px"><thead><tr><th>Pojazd</th><th class="n">zł / km</th>${hr ? '<th class="n">zł / godz.</th>' : ''}</tr></thead><tbody>${D.vehicles.map((v, i) => `<tr><td>${esc(v.label)}</td>${one(v, i, 'km')}${hr ? one(v, i, 'hour') : ''}</tr>`).join('')}</tbody></table>`;
   } else if (sec.engine === 'perPallet') {
     h = `<table style="max-width:520px"><thead><tr><th>Waga palety</th><th class="n">Do kg</th><th class="n">Stawka zł</th></tr></thead><tbody>` + D.brackets.map((b, i) => `<tr><td>${txt(b.label, `brackets.${i}.label`, edit)}${b.neutralOnly ? ' <span class="mut small">(bez ADR)</span>' : ''}</td>${cell(D, `brackets.${i}.max`, diff, edit, false)}${cell(D, `brackets.${i}.price`, diff, edit)}${rowDel('brackets', i, edit)}</tr>`).join('') + '</tbody></table>' + rowAdd('brackets', edit);
   } else if (sec.engine === 'palletType') {
-    h = `<table style="max-width:560px"><thead><tr><th>Rodzaj palety</th><th class="n">Do kg</th><th class="n">Stawka zł</th></tr></thead><tbody>` + D.rows.map((r, i) => `<tr><td>${edit ? `<select data-t="rows.${i}.type" aria-label="Rodzaj palety">${D.types.map(t => `<option value="${esc(t.key)}" ${t.key === r.type ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}</select>` : esc((D.types.find(t => t.key === r.type) || {}).label || r.type)}</td>${cell(D, `rows.${i}.max`, diff, edit, false)}${cell(D, `rows.${i}.price`, diff, edit)}${rowDel('rows', i, edit)}</tr>`).join('') + '</tbody></table>' + rowAdd('rows', edit) +
+    h = `<table style="max-width:560px"><thead><tr><th>Rodzaj palety</th><th class="n">Do kg</th><th class="n">Stawka zł</th></tr></thead><tbody>` + D.rows.map((r, i) => `<tr><td>${edit ? `<select data-t="rows.${i}.type" aria-label="Rodzaj palety">${D.types.map(t => `<option value="${esc(t.key)}" ${t.key === r.type ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}</select>` : esc((D.types.find(t => t.key === r.type) || {}).label || r.type)}</td>${r.max >= 99999 ? '<td class="n">powyżej</td>' : cell(D, `rows.${i}.max`, diff, edit, false)}${cell(D, `rows.${i}.price`, diff, edit)}${rowDel('rows', i, edit)}</tr>`).join('') + '</tbody></table>' + rowAdd('rows', edit) +
       `<p class="small mut">Kody palet z TMS: ${Object.entries(D.map || {}).map(([k, v]) => `${esc(k || '(puste)')} → ${esc((D.types.find(t => t.key === v) || {}).label || v)}`).join(' · ')}</p>`;
   } else if (sec.engine === 'hourly') {
     h = `<table style="max-width:520px"><thead><tr><th>Pojazd</th><th class="n">zł / godz.</th></tr></thead><tbody>` + D.vehicles.map((v, i) => `<tr><td>${txt(v.label, `vehicles.${i}.label`, edit)}</td>${cell(D, `vehicles.${i}.rate`, diff, edit)}${rowDel('vehicles', i, edit)}</tr>`).join('') + '</tbody></table>' + rowAdd('vehicles', edit) +
@@ -361,7 +384,8 @@ function renderLists() {
       <label class="f"><span>Słowa rozpoznające plik cennika</span><input id="l-kw" value="${esc((l.keywords || []).join(', '))}"></label></div>
       <div class="row"><label class="f"><span>Dopłaty wg wskaźników</span><input id="l-prov" value="${esc(sc.provider || '')}" placeholder="np. RABEN, GEODIS (puste = bez dopłat)"></label>
       <label class="chk"><input type="checkbox" id="l-road" ${sc.road ? 'checked' : ''}>Dodatek drogowy</label>
-      <label class="chk"><input type="checkbox" id="l-fuel" ${sc.fuel ? 'checked' : ''}>Korekta paliwowa</label></div>
+      <label class="chk"><input type="checkbox" id="l-fuel" ${sc.fuel ? 'checked' : ''}>Korekta paliwowa</label>
+      <label class="chk"><input type="checkbox" id="l-onx" ${sc.onExtras ? 'checked' : ''}>Licz je od kwoty z ADR / temp.</label></div>
       <div class="row">${[['adr', 'Dopłata ADR'], ['temp', 'Dopłata za temperaturę']].map(([k, t]) => `<label class="f" style="flex:0 1 220px"><span>${t} [%] (0 = brak)</span><input id="l-x-${k}" type="number" step="0.1" min="0" value="${esc((exOf(l, k) || {}).pct || 0)}"></label>`).join('')}
       <label class="chk"><input type="checkbox" id="l-x-win" ${(exOf(l, 'temp') || {}).months ? 'checked' : ''}>Temperatura tylko XI–III</label></div>
       <div class="tool"><button class="pri" id="l-save">Zapisz ustawienia</button><button id="l-edit">${S.edit ? 'Zapisz ceny' : 'Edytuj ceny'}</button>${S.edit ? '<button id="l-cancel">Anuluj edycję</button>' : ''}<button id="l-hist">Historia zmian</button><button id="l-del" style="color:var(--bad);border-color:var(--bad)">Usuń cennik</button></div>
@@ -378,7 +402,7 @@ $('l-body').addEventListener('click', async e => {
     const n = clone(l); const split = v => v.split(',').map(x => x.trim()).filter(Boolean);
     n.short = $('l-short').value.trim() || n.id; n.name = $('l-name').value.trim(); n.validFrom = $('l-from').value;
     n.mws = split($('l-mws').value).map(x => x.toUpperCase()); n.keywords = split($('l-kw').value).map(x => x.toUpperCase());
-    n.surcharge = { provider: $('l-prov').value.trim().toUpperCase(), road: $('l-road').checked, fuel: $('l-fuel').checked };
+    n.surcharge = { provider: $('l-prov').value.trim().toUpperCase(), road: $('l-road').checked, fuel: $('l-fuel').checked, ...($('l-onx').checked ? { onExtras: true } : {}) };
     n.extras = n.extras || [];
     for (const k of ['adr', 'temp']) {
       const pct = pnum($('l-x-' + k).value) || 0; let x = exOf(n, k);
@@ -479,13 +503,14 @@ async function readDocx(buf) {
   const zip = await JSZip.loadAsync(buf), xml = await zip.file('word/document.xml').async('string');
   const doc = new DOMParser().parseFromString(xml, 'application/xml');
   const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-  const txt = el => [...el.getElementsByTagNameNS(W, 't')].map(t => t.textContent).join('');
-  const body = doc.getElementsByTagNameNS(W, 'body')[0], paras = [], tables = [];
+  const txt = el => [...el.getElementsByTagNameNS(W, '*')].map(t => t.localName === 't' ? t.textContent : t.localName === 'tab' && t.parentNode.localName === 'r' ? ' ' : '').join('');
+  const body = doc.getElementsByTagNameNS(W, 'body')[0], paras = [], tables = [], flow = [];
   for (const el of body.children) {
     if (el.localName === 'p') { const t = txt(el).trim(); if (t) paras.push(t); }
     else if (el.localName === 'tbl') tables.push([...el.getElementsByTagNameNS(W, 'tr')].map(tr => [...tr.getElementsByTagNameNS(W, 'tc')].map(tc => [...tc.getElementsByTagNameNS(W, 'p')].map(txt).join(' ').trim())));
   }
-  return { paras, tables, text: [...paras, ...tables.flat(2)].join('\n') };
+  { let k = 0; const f2 = []; for (const el of body.children) { if (el.localName === 'p') { const t = txt(el).trim(); if (t) f2.push(t); } else if (el.localName === 'tbl') f2.push(tables[k++]); } flow.splice(0, flow.length, ...f2); }
+  return { paras, tables, flow, text: [...paras, ...tables.flat(2)].join('\n') };
 }
 async function readUpdate(f) {
   const O = $('u-out'); O.innerHTML = '<p class="mut">Odczytuję plik…</p>';
@@ -586,6 +611,50 @@ function fillZones(D, a) {
   if (!pl.length || !wa.length || par == null) return false;
   D.zones.forEach(z => { z.rows = z.prefixes ? wa : pl; }); D.parcel.price = par; return true;
 }
+/* Odczyt cenników o własnym układzie; sekcja wskazuje swój przez „reader”. */
+const cash = s => { const m = String(s).replace(/(\d)\s+(?=\d{3}\b)/g, '$1').match(/(\d+(?:[.,]\d+)?)\s*(?:zł|PLN)/i); return m ? pnum(m[1]) : NaN; };
+const clean = s => String(s).replace(/\s+/g, ' ').trim();
+const READERS = {
+  imcd(D, src) {
+    if (!src.aoa) return false;
+    const a = src.aoa, h = a.findIndex(r => r.filter(v => typeof v === 'number').length > 20 && r.some(v => /KOD POCZTOWY/i.test(v))); if (h < 0) return false;
+    const cols = a[h].map((v, c) => c).filter(c => typeof a[h][c] === 'number' && typeof a[h + 1][c] === 'number'), codes = [], prices = [];
+    for (const r of a.slice(h + 2)) { const m = r.map(v => String(v).match(/^PL(\d\d)$/)).find(Boolean); if (!m) continue; const v = cols.map(c => r[c]); if (!v.every(x => typeof x === 'number')) return false; codes.push(m[1]); prices.push(v.map(c2)); }
+    if (!codes.length) return false;
+    D.wBands = cols.map(c => [a[h][c], a[h + 1][c]]); D.codes = codes; D.prices = prices; return true;
+  },
+  txm(D, src) {
+    const v = []; for (const r of (src.sheets || []).flat()) { const i = r.findIndex(x => /^\s*(do\s*)?\d+,\d.*T\s*\/?.*epl/i.test(String(x))); if (i >= 0 && typeof r[i + 2] === 'number' && typeof r[i + 3] === 'number') v.push({ label: clean(r[i]), km: Math.round(r[i + 2] * 1000) / 1000, price: c2(r[i + 3]) }); }
+    if (!v.length) return false;
+    D.vehicles = v.map(x => D.kind === 'km' ? { label: x.label, km: x.km } : { label: x.label, price: x.price }); return true;
+  },
+  univarPalety(D, src) {
+    if (!src.docx) return false; const rows = []; let k = '';
+    for (const p of src.docx.paras) {
+      if (/^paczki/i.test(p)) k = 'PAC'; else if (/^palety/i.test(p)) k = 'PAL';
+      const m = k && p.match(/^(do|powyżej)\s*(\d+)\s*kg/i); if (m) rows.push({ type: k, max: /^do/i.test(m[1]) ? +m[2] : 99999, price: cash(p.replace(/^.*?kg/i, '')) });
+      else if (k && rows.length && rows[rows.length - 1].type === 'PAL') break;
+    }
+    if (!rows.some(r => r.type === 'PAC') || !rows.some(r => r.type === 'PAL') || rows.some(r => isNaN(r.price))) return false;
+    D.rows = rows; return true;
+  },
+  univarDed(D, src) {
+    if (!src.docx) return false; const v = [];
+    for (const p of src.docx.paras) { const m = clean(p).match(/^((?:do\s*)?[\d,]+t(?:\s*-\s*[\d,]+t)?)\s*([\d]+(?:,\d+)?)\s+(?:([\d]+(?:,\d+)?)\s*zł|(ładowny))/i); if (m) v.push(m[4] ? { label: `${m[1]} (km ładowny)`, km: pnum(m[2]) } : { label: m[1], km: pnum(m[2]), hour: pnum(m[3]) }); }
+    if (!v.length) return false; D.vehicles = v; return true;
+  },
+  univarStale(D, src) {
+    if (!src.docx) return false; const v = []; let head = '', whole = false;
+    for (const x of src.docx.flow) {
+      if (Array.isArray(x)) { for (const r of x.slice(1)) v.push({ label: `${head}: ${clean(r[0])}`, price: cash(r[1]) }); continue; }
+      if (/^paczki/i.test(x)) break;
+      if (/całopojazdowy/i.test(x)) { whole = true; continue; }
+      const p = cash(x), l = clean(x.split(/[-–]/)[0]);
+      if (isNaN(p)) head = clean(x).replace(/:$/, ''); else if (whole) v.push({ label: `Cały pojazd: ${l}`, price: p }); else if (/^do\s*\d+\s*kg/i.test(x)) v.push({ label: `${head}: ${l}`, price: p });
+    }
+    if (!v.length || v.some(q => isNaN(q.price))) return false; D.vehicles = v; return true;
+  }
+};
 function lastNum(s) { const m = String(s).replace(/(\d)\s+(\d{3})/g, '$1$2').match(/\d+(?:[.,]\d+)?/g); return m ? pnum(m[m.length - 1]) : NaN; }
 function parseDocxSections(d, old) {
   const res = {};
@@ -604,9 +673,11 @@ function findDate(text) { const m = text.match(/(?:od|from)\s*(\d{2})\.(\d{2})\.
 function localParse() {
   const U = S.upd, l = listById(U.listId), src = U.src; if (!l) { renderUpd(); return; }
   const n = clone(l), notes = []; let changedAny = false;
+  for (const s of n.sections) if (s.reader) { if (READERS[s.reader](s.data, src)) changedAny = true; else notes.push(`Nie odczytano tabeli „${s.label}”`); }
   if (src.sheets) {
     const blocks = parseKmBlocks(src.sheets), flat = src.sheets.flat();
     for (const s of n.sections) {
+      if (s.reader) continue;
       const ok = s.engine === 'palletKm' ? fillKm(s.data, blocks) : s.engine === 'palletType' ? fillTypes(s.data, flat) : s.engine === 'palletZone' ? fillZones(s.data, flat) : null;
       if (ok) changedAny = true; else if (ok === false) notes.push(`Nie odczytano tabeli „${s.label}” z arkusza`);
     }
@@ -616,7 +687,7 @@ function localParse() {
   }
   if (src.docx) {
     const p = parseDocxSections(src.docx, l);
-    for (const s of n.sections) { if (p[s.engine]) { s.data = { ...s.data, ...p[s.engine] }; changedAny = true; } else notes.push(`W dokumencie brak tabeli dla „${s.label}”`); }
+    for (const s of n.sections) { if (s.reader) continue; if (p[s.engine]) { s.data = { ...s.data, ...p[s.engine] }; changedAny = true; } else notes.push(`W dokumencie brak tabeli dla „${s.label}”`); }
     const iz = src.text.match(/izoterm\w*\s*(?:plus|\+)\s*(\d+)\s*%/i); const tex = (n.extras || []).find(x => x.trigger === 'temp');
     if (iz && tex) tex.pct = +iz[1];
   }
@@ -662,6 +733,7 @@ function validSection(s) {
   const ok = a => Array.isArray(a) && a.length;
   if (s.engine === 'matrix') return ok(D.tables) && D.tables.every(t => ok(t.wBands) && ok(t.kmBands) && t.prices.length === t.kmBands.length && t.prices.every(r => r.length === t.wBands.length && r.every(v => typeof v === 'number')));
   if (s.engine === 'perPallet') return ok(D.brackets) && D.brackets.every(b => typeof b.price === 'number' && typeof b.max === 'number');
+  if (s.engine === 'zip') return ok(D.codes);
   if (s.engine === 'palletKm') return ok(D.tables);
   if (s.engine === 'palletZone') return ok(D.zones);
   if (s.engine === 'palletType') return ok(D.rows) && ok(D.types);
@@ -673,7 +745,7 @@ function renderUpd() {
     <select id="u-list"><option value="">— nowy cennik —</option>${S.lists.map(x => `<option value="${esc(x.id)}" ${x.id === U.listId ? 'selected' : ''}>${esc(x.short)} — ${esc(x.name)}</option>`).join('')}</select></label></div>`;
   if (!U.listId && !P) h += `<div class="row"><label class="f"><span>Skrót nowego cennika</span><input id="u-short" placeholder="np. ABC"></label><label class="f"><span>Nazwa klienta</span><input id="u-name"></label></div>
     <div class="row"><label class="f"><span>Kody MWS w TMS</span><input id="u-mws" placeholder="po przecinku"></label><label class="f"><span>Słowa rozpoznające plik</span><input id="u-kw" placeholder="np. nazwa firmy z pliku"></label>
-    <label class="f"><span>Rodzaj cennika</span><select id="u-eng">${Object.entries(E.ENGINES).filter(([k]) => k !== 'palletKm' && k !== 'palletZone').map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label></div>
+    <label class="f"><span>Rodzaj cennika</span><select id="u-eng">${Object.entries(E.ENGINES).filter(([k]) => !['palletKm', 'palletZone', 'zip', 'dedicated'].includes(k)).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label></div>
     <p class="small mut">Jeśli plik dotyczy istniejącego klienta, wybierz go z listy powyżej.</p>`;
   if (U.src.image) h += `<img src="${U.url = U.url || URL.createObjectURL(U.src.image)}" alt="Wgrany obraz cennika" style="max-width:100%;border:1px solid var(--line);border-radius:8px">`;
   h += `<div class="tool">${U.listId ? (P ? '' : '<button id="u-edit" class="pri">Wpisz stawki ręcznie</button>') : (P ? '' : '<button id="u-new" class="pri">Utwórz cennik</button>')}${P ? '' : '<button id="u-no">Anuluj</button>'}</div><p id="u-msg" class="msg bad" role="alert"></p>${(U.notes || []).map(n => `<p class="msg warn small">${esc(n)}</p>`).join('')}</div>`;

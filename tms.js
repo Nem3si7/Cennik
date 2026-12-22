@@ -41,7 +41,7 @@
         name: s(r[C.name]), codeRaw: r[C.code], city: s(r[C.city]), addr: s(r[C.addr]),
         wsum: n(r[C.wsum]) || positions.reduce((a, p) => a + p.weight, 0),
         positions, adr: positions.some(p => p.adr), notes,
-        temp: window.ENGINE.TEMP_RE.test(notes), load: C.load >= 0 ? s(r[C.load]) : ''
+        temp: window.ENGINE.TEMP_RE.test(notes), mag: C.mag >= 0 ? s(r[C.mag]) : '', load: C.load >= 0 ? s(r[C.load]) : ''
       });
     }
     const year = rows.find(r => r.date) ? Number(rows.find(r => r.date).date.slice(0, 4)) : new Date().getFullYear();

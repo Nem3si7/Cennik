@@ -350,6 +350,9 @@ Stęszew|52.28|16.70|62
 Tarnowo Podgórne|52.47|16.68|62
 Złotniki|52.49|16.84|62
 Janikowo|52.48|17.01|62
+Kobylnica|52.45|17.09|62
+Kobylnica|54.44|17.00|76
+Blizne Jasiński|52.24|20.84|05
 Suchy Las|52.47|16.88|62
 Luboń|52.35|16.88|62
 Mosina|52.25|16.85|62
