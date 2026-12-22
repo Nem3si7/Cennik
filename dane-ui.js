@@ -23,7 +23,16 @@ $('g-form').addEventListener('submit', async e => {
 });
 $('g-back').addEventListener('click', start);
 async function openFile(f) {
-  try { const j = JSON.parse(await f.text()); if (j.format !== 'cennik-1') throw 0; login(j, 'Podaj hasło do pliku ' + f.name); }
+  try {
+    const j = JSON.parse(await f.text());
+    if (j.format === 'cennik-dodaj-1') {
+      if (!T.hasData()) { $('g-msg').textContent = 'Najpierw otwórz aplikację hasłem, potem wczytaj ten plik w zakładce Dane.'; return; }
+      const add = [], skip = [];
+      for (const l of j.cenniki) { if ((await T.db.doc('cenniki/' + l.id).get()).exists) skip.push(l.short); else { await T.db.doc('cenniki/' + l.id).set(l); add.push(l.short); } }
+      msg = (add.length ? 'Dodano cenniki: ' + add.join(', ') + '. Teraz wyeksportuj dane.json i wgraj go na GitHub.' : 'Nic nie dodano.') + (skip.length ? ' Już były w bazie (bez zmian): ' + skip.join(', ') + '.' : '');
+      render(); return;
+    }
+    if (j.format !== 'cennik-1') throw 0; login(j, 'Podaj hasło do pliku ' + f.name); }
   catch { msg = 'To nie jest plik danych tej aplikacji.'; $('g-msg').textContent = msg; render(); }
 }
 $('g-file').addEventListener('change', e => { if (e.target.files[0]) openFile(e.target.files[0]); e.target.value = ''; });

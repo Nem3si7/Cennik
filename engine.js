@@ -5,6 +5,8 @@
     matrix: 'Waga × odległość',
     perPallet: 'Stawka za paletę wg wagi',
     palletType: 'Rodzaj palety + waga',
+    palletKm: 'Liczba palet × odległość',
+    palletZone: 'Liczba palet i strefa',
     hourly: 'Stawka godzinowa',
     flat: 'Stawka za kurs'
   };
@@ -67,6 +69,45 @@
         }
         break;
       }
+      /* Cena za paletę zależna od liczby palet w przesyłce i km; lekkie przesyłki wg wagi (cena za przesyłkę). */
+      case 'palletKm': {
+        const ps = inp.positions || [], km = Math.ceil(Number(inp.km) || 0);
+        if (!ps.length) { err('Brak palet'); break; }
+        if (!km) { err('Brak odległości (km)'); break; }
+        const c = band(D.kmBands, km);
+        if (c < 0) { err(`Odległość ${km} km poza cennikiem (maks. ${D.kmBands[D.kmBands.length - 1][1]} km)`); break; }
+        const kmTxt = D.kmBands[c][1] >= 9999 ? `pow. ${D.kmBands[c][0] - 1} km` : `do ${D.kmBands[c][1]} km`;
+        const total = ps.reduce((a, p) => a + (Number(p.weight) || 0), 0), n = ps.reduce((a, p) => a + Math.max(1, Math.round(p.qty || 1)), 0);
+        if (!total) { err('Brak wagi'); break; }
+        const L = D.light, li = L ? L.max.findIndex(m => total <= m) : -1;
+        if (li >= 0) { out.lines.push({ label: `Przesyłka ${fmtKg(total)} → do ${L.max[li]} kg, ${kmTxt}`, amount: L.prices[li][c], adr: !!inp.adr || ps.some(p => p.adr) }); break; }
+        for (const p of ps) {
+          const q = Math.max(1, Math.round(p.qty || 1)), pw = (Number(p.weight) || 0) / q, raw = (p.type || '').toUpperCase();
+          const key = D.types ? (D.types.some(t => t.key === raw) ? raw : (D.map[raw] ?? D.map[''])) : null;
+          let t = D.tables.find(t => (!t.types || t.types.includes(key)) && (!t.maxW || pw <= t.maxW));
+          if (!t) { t = D.tables[D.tables.length - 1]; warn(`Paleta ${Math.round(pw)} kg przekracza ${t.maxW} kg — liczona wg „${t.label}”`); }
+          const r = band(t.rows, n);
+          if (r < 0) { err(`${n} palet w przesyłce — cennik kończy się na ${t.rows[t.rows.length - 1][1]}`); break; }
+          out.lines.push({ label: `${q} × ${raw || 'paleta'} ${fmtKg(pw)} → ${t.label}, ${n} pal. w przesyłce, ${kmTxt}`, amount: r2(t.prices[r][c] * q), adr: !!(p.adr || inp.adr) });
+        }
+        break;
+      }
+      /* Cena za paletę zależna od strefy (kod pocztowy) i liczby palet; paczki osobno. */
+      case 'palletZone': {
+        const ps = inp.positions || [];
+        if (!ps.length) { err('Brak palet'); break; }
+        const zi = inp.zone != null ? inp.zone : zoneOf(D, inp.code), z = D.zones[zi];
+        const isP = p => D.parcel.types.includes((p.type || '').toUpperCase());
+        const n = ps.filter(p => !isP(p)).reduce((a, p) => a + Math.max(1, Math.round(p.qty || 1)), 0);
+        for (const p of ps) {
+          const q = Math.max(1, Math.round(p.qty || 1)), pw = (Number(p.weight) || 0) / q;
+          if (isP(p)) { out.lines.push({ label: `${q} × paczka`, amount: r2(D.parcel.price * q), adr: !!(p.adr || inp.adr) }); continue; }
+          const r = z.rows.find(r => n >= r.from && n <= r.to);
+          if (pw > D.maxW) warn(`Paleta ${Math.round(pw)} kg — cennik obejmuje palety do ${D.maxW} kg`);
+          out.lines.push({ label: `${q} × ${p.type || 'paleta'} ${fmtKg(pw)} → ${z.label}, ${r.to >= 999 ? 'od ' + r.from : r.from + '–' + r.to} pal.`, amount: r2(r.price * q), adr: !!(p.adr || inp.adr) });
+        }
+        break;
+      }
       case 'hourly': {
         const v = D.vehicles[inp.vehicle | 0], h = Number(inp.hours) || 0;
         if (!v) { err('Wybierz pojazd'); break; }
@@ -84,6 +125,7 @@
     }
     return out;
   }
+  const zoneOf = (D, code) => { const c = String(code || '').replace(/\D/g, ''); const i = D.zones.findIndex(z => z.prefixes && c && z.prefixes.some(x => c.startsWith(x)) && !(z.except || []).some(x => c.startsWith(x))); return i < 0 ? D.zones.findIndex(z => !z.prefixes) : i; };
   const typeLabel = (D, k) => (D.types.find(t => t.key === k) || {}).label || k;
   const fmtKg = w => (Math.round(w * 10) / 10).toString().replace('.', ',') + ' kg';
 
@@ -96,10 +138,10 @@
     const month = ctx && ctx.date ? Number(ctx.date.slice(5, 7)) : (new Date().getMonth() + 1);
     const extras = [];
     for (const e of list.extras || []) {
-      if (e.sections && !e.sections.includes(section.id)) continue;
+      if (e.sections && !e.sections.includes(section.id)) { if ((e.trigger === 'temp' && inp.temp) || (e.trigger === 'adr' && b.lines.some(l => l.adr))) b.info.push(`${e.label}: tabela „${section.label}” nie przewiduje tej dopłaty`); continue; }
       let on = false, basis = 0;
       if (e.trigger === 'adr') { basis = b.lines.filter(l => l.adr).reduce((s, l) => s + l.amount, 0); on = basis > 0; }
-      else if (e.trigger === 'temp') { on = !!inp.temp && (!e.months || !e.months.length || e.months.includes(month)); basis = base; if (inp.temp && !on) b.info.push(`${e.label}: poza okresem naliczania`); }
+      else if (e.trigger === 'temp') { on = !!inp.temp && (!e.months || !e.months.length || e.months.includes(month)); basis = base + (e.compound ? extras.reduce((s, x) => s + x.amount, 0) : 0); if (inp.temp && !on) b.info.push(`${e.label}: poza okresem naliczania`); }
       else if (e.trigger === 'always') { on = true; basis = base; }
       if (on) extras.push({ label: e.label, pct: e.pct, amount: r2(basis * e.pct / 100) });
     }
@@ -131,5 +173,5 @@
   /* Odczyt wiersza TMS -> dane wejściowe */
   const TEMP_RE = /izoterm|terma|temp\s*\+|przemarz/i;
 
-  window.ENGINE = { quote, baseOf, surchargeFor, ENGINES, TEMP_RE, r2 };
+  window.ENGINE = { quote, baseOf, surchargeFor, zoneOf, ENGINES, TEMP_RE, r2 };
 })();
