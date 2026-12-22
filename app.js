@@ -69,6 +69,10 @@ function migrate(l) {
       if (l.id === 'UNIVAR' && s.engine === 'routes' && !s.data.places.some(p => p.name === 'Małopole')) s.data.places.push({ name: 'Małopole', manual: true, tiers: [{ max: 24000, label: 'stawka za trasę', price: 1200 }] });
     }
   }
+  if (l.v < 4) {
+    l.v = 4;
+    for (const s of l.sections) if (l.id === 'UNIVAR' && s.engine === 'routes') for (const p of s.data.places) if (p.name === 'Małopole') { p.over = 5000; p.tms = true; }
+  }
   return l;
 }
 function migrate2(l) {
@@ -296,7 +300,10 @@ function tmsRowCalc(r) {
     else { r.km = G.roadKm(ORIG[S.cfg.origin] || ORIG.KOP, p, S.cfg.factor); r.kmHow = 'szacunek: ' + p.how + (p.sure ? '' : ' (kod niepewny)'); }
     inp.km = r.km;
   } else { r.code = place.code; inp.code = r.code; }
-  r.q = E.quote(l, s.id, inp, ctxFor(l, r.date || today()));
+  // stała trasa stosowana także w imporcie (np. UNIVAR Małopole powyżej 5000 kg)
+  let secId = s.id;
+  for (const x of l.sections) if (x.engine === 'routes') { const i = x.data.places.findIndex(p => p.tms && G.norm(p.name) === G.norm(r.city) && r.wsum > (p.over || 0)); if (i >= 0) { secId = x.id; inp.place = i; } }
+  r.q = E.quote(l, secId, inp, ctxFor(l, r.date || today()));
   if (r.alts && !o.code) r.q.warnings.push('Kod pocztowy zniekształcony przez Excel — wybierz właściwy');
   r.adrNow = adr; r.tempNow = temp;
 }
@@ -399,7 +406,7 @@ function secHtml(sec, diff, edit) {
   } else if (sec.engine === 'zip') {
     h = `<p class="small mut">Cena za przesyłkę wg łącznej wagi i dwóch pierwszych cyfr kodu${D.capsFactor ? `. Kapsułki: waga × ${D.capsFactor}` : ''}${D.tare ? `. Przy imporcie TMS od wagi odejmowane są palety: ${esc(Object.entries(D.tare).map(([k, v]) => `${k} ${v} kg`).join(', '))}` : ''}</p><div class="scroll" style="max-height:70vh;overflow-y:auto"><table><thead><tr><th>kod \\ kg</th>${D.wBands.map(w => `<th class="n">${w[0]}–${w[1]}</th>`).join('')}</tr></thead><tbody>${D.codes.map((k, r) => `<tr><th>${esc(k)}</th>${D.wBands.map((w, c) => cell(D, `prices.${r}.${c}`, diff, edit)).join('')}</tr>`).join('')}</tbody></table></div>`;
   } else if (sec.engine === 'routes') {
-    h = `<table style="max-width:620px"><thead><tr><th>Miejscowość</th><th>Pojazd</th><th class="n">Do kg</th><th class="n">Stawka zł</th></tr></thead><tbody>${D.places.map((p, i) => p.tiers.map((t, j) => `<tr><td>${esc(p.name)}</td><td>${esc(t.label)}</td>${cell(D, `places.${i}.tiers.${j}.max`, diff, edit, false)}${cell(D, `places.${i}.tiers.${j}.price`, diff, edit)}</tr>`).join('')).join('')}</tbody></table>`;
+    h = `<table style="max-width:620px"><thead><tr><th>Miejscowość</th><th>Pojazd</th><th class="n">Do kg</th><th class="n">Stawka zł</th></tr></thead><tbody>${D.places.map((p, i) => p.tiers.map((t, j) => `<tr><td>${esc(p.name)}</td><td>${esc(t.label)}${p.over ? ` (powyżej ${p.over} kg)` : ''}</td>${cell(D, `places.${i}.tiers.${j}.max`, diff, edit, false)}${cell(D, `places.${i}.tiers.${j}.price`, diff, edit)}</tr>`).join('')).join('')}</tbody></table>`;
   } else if (sec.engine === 'dedicated') {
     if (D.roundTrip) h += '<p class="small mut">Odległość z Macierzysza do odbiorcy × 2</p>';
     const hr = D.vehicles.some(v => v.hour), one = (v, i, k) => (v[k] ? cell(D, `vehicles.${i}.${k}`, diff, edit) : '<td class="n">—</td>');

@@ -148,6 +148,7 @@
         const p = D.places[inp.place | 0], w = Number(inp.weight) || 0;
         if (!p) { err('Wybierz miejscowość'); break; }
         if (!w) { err('Podaj wagę'); break; }
+        if (p.over && w <= p.over) { err(`${p.name}: stawka za trasę obowiązuje powyżej ${p.over} kg. Lżejsze zlecenie policz w „Palety i paczki”.`); break; }
         const t = p.tiers.find(t => w <= t.max);
         if (!t) { err(`${p.name}: cennik kończy się na ${p.tiers[p.tiers.length - 1].max} kg`); break; }
         out.lines.push({ label: `${p.name}, ${t.label}`, amount: t.price, adr: !!inp.adr });
