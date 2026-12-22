@@ -114,13 +114,19 @@
       }
       /* Cena za przesyłkę: łączna waga × dwie pierwsze cyfry kodu pocztowego. */
       case 'zip': {
-        const f = inp.caps && D.capsFactor ? D.capsFactor : 1, w = Math.ceil((Number(inp.weight) || 0) * f), z = String(inp.code || '').replace(/\D/g, '').slice(0, 2);
+        const f = inp.caps && D.capsFactor ? D.capsFactor : 1, gross = Number(inp.weight) || 0; let tare = 0;
+        if (D.tare && inp.fromTms) {
+          for (const p of inp.positions || []) { const t = D.tare[(p.type || '').toUpperCase()]; if (t == null) warn(`Nieznana waga palety „${p.type || '?'}” — nie odjęto`); else tare += t * p.qty; }
+          if (tare >= gross && gross) { warn(`Waga palet (${tare} kg) nie mniejsza niż waga zlecenia — nie odjęto`); tare = 0; }
+          if (tare) out.info.push(`Netto ${fmtKg(gross - tare)} (palety ${tare} kg)`);
+        }
+        const net = gross - tare, w = Math.ceil(Math.round(net * f * 1000) / 1000), z = String(inp.code || '').replace(/\D/g, '').slice(0, 2);
         if (!w) { err('Brak wagi'); break; }
         if (z.length < 2) { err('Brak kodu pocztowego'); break; }
         const r = D.codes.indexOf(z), c = band(D.wBands, w);
         if (r < 0) { err(`Brak strefy ${z} w cenniku`); break; }
         if (c < 0) { err(`Waga ${w} kg poza cennikiem (maks. ${D.wBands[D.wBands.length - 1][1]} kg)`); break; }
-        if (f > 1) out.info.push(`Kapsułki: waga ${fmtKg(Number(inp.weight))} × ${f} = ${w} kg`);
+        if (f > 1) out.info.push(`Kapsułki: waga ${fmtKg(net)} × ${f} = ${w} kg`);
         out.lines.push({ label: `Strefa ${z}, ${D.wBands[c][0]}–${D.wBands[c][1]} kg${f > 1 ? ` (kapsułki, waga × ${f})` : ''}`, amount: D.prices[r][c], adr: !!inp.adr || (inp.positions || []).some(p => p.adr) });
         break;
       }

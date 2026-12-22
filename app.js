@@ -61,7 +61,17 @@ function toPlaces(vehicles) {
   return out;
 }
 function migrate(l) {
-  if ((l.v || 1) >= 2) return l;
+  if ((l.v || 1) < 2) migrate2(l);
+  if (l.v < 3) {
+    l.v = 3;
+    for (const s of l.sections) {
+      if (l.id === 'IMCD' && s.engine === 'zip') s.data.tare = { KONT: 50, MAX: 20, JEDN: 20, EUR: 20, 'PÓŁ': 10, PACZ: 0 };
+      if (l.id === 'UNIVAR' && s.engine === 'routes' && !s.data.places.some(p => p.name === 'Małopole')) s.data.places.push({ name: 'Małopole', manual: true, tiers: [{ max: 24000, label: 'stawka za trasę', price: 1200 }] });
+    }
+  }
+  return l;
+}
+function migrate2(l) {
   l.v = 2;
   if (l.id === 'IMCD') l.mainTotal = true;
   if (l.id === 'HSH') l.round = true;
@@ -274,7 +284,7 @@ function tmsRowCalc(r) {
   const o = S.tms.over[r.i] || {};
   const said = r.notes + ' ' + r.mag, autoTemp = l.tempMatch ? new RegExp(l.tempMatch, 'i').test(said) : r.temp;
   const adr = o.adr ?? r.adr, temp = o.temp ?? autoTemp;
-  const inp = { weight: r.wsum, positions: r.positions.map(p => ({ ...p, adr: o.adr === false ? false : p.adr || (o.adr === true) })), adr: s.engine === 'matrix' || s.engine === 'zip' ? adr : false, temp, caps: /\bKAPS/i.test(r.notes) };
+  const inp = { weight: r.wsum, positions: r.positions.map(p => ({ ...p, adr: o.adr === false ? false : p.adr || (o.adr === true) })), adr: s.engine === 'matrix' || s.engine === 'zip' ? adr : false, temp, caps: /\bKAPS/i.test(r.notes), fromTms: true };
   if (s.engine === 'zip') inp.positions.forEach(p => { p.adr = false; });
   const place = o.code ? G.locate(o.code, r.city, S.tms.year) : G.locate(r.codeRaw, r.city, S.tms.year), alts = typeof r.codeRaw === 'number' ? G.postalCandidates(r.codeRaw, S.tms.year) : [];
   r.alts = alts.length > 1 && (o.code || !place.sure) ? alts : null;
@@ -314,7 +324,7 @@ function rowHtml(r) {
   const q = r.q;
   if (!r.list) return `<tr class="mut"><td>${esc(r.nr)}</td><td>${esc(r.date)}</td><td>${esc(r.mws)}</td><td>${esc(r.name)}</td><td>${esc(r.city)}</td><td class="small">${esc(posTxt(r))}</td><td class="n">${esc(r.wsum)}</td><td></td><td></td><td></td><td colspan="6" class="small">brak cennika dla „${esc(r.mws)}”</td></tr>`;
   const ex = q.extras.reduce((a, x) => a + x.amount, 0);
-  const notes = [...q.errors.map(x => `<span class="bad">${esc(x)}</span>`), ...q.info.filter(x => /^Kapsułki/.test(x)).map(x => `<span>${esc(x)}</span>`), ...q.warnings.filter(w => !/Brak stawek/.test(w)).map(x => `<span class="warn">${esc(x)}</span>`), r.notes ? `<span class="mut">${esc(r.notes)}</span>` : ''].filter(Boolean).join('<br>');
+  const notes = [...q.errors.map(x => `<span class="bad">${esc(x)}</span>`), ...q.info.filter(x => /^(Kapsułki|Netto)/.test(x)).map(x => `<span>${esc(x)}</span>`), ...q.warnings.filter(w => !/Brak stawek/.test(w)).map(x => `<span class="warn">${esc(x)}</span>`), r.notes ? `<span class="mut">${esc(r.notes)}</span>` : ''].filter(Boolean).join('<br>');
   const kmCell = KM.includes(r.sec.engine) ? `<input type="number" min="1" data-km="${r.i}" value="${esc(r.km ?? '')}" title="${esc(r.kmHow)}" aria-label="Km">` : '';
   return `<tr data-r="${r.i}" class="${q.ok ? '' : 'err'}"><td>${esc(r.nr)}</td><td>${esc(r.date)}</td><td><b>${esc(r.list.short)}</b></td><td>${esc(r.name)}</td><td>${r.alts ? `<select data-zip="${r.i}" aria-label="Kod pocztowy" style="min-height:34px;padding:2px 4px;width:92px">${r.alts.map(z => `<option ${z === r.code ? 'selected' : ''}>${esc(z)}</option>`).join('')}</select>` : esc(r.code)} ${esc(r.city)}</td>
     <td class="small">${posHtml(r)}</td><td class="n">${esc(r.wsum)}</td>
@@ -387,7 +397,7 @@ function secHtml(sec, diff, edit) {
     h = `<table style="max-width:560px"><thead><tr><th>Strefa</th><th>Palet w przesyłce</th><th class="n">Stawka zł</th></tr></thead><tbody>${D.zones.map((z, zi) => z.rows.map((r, i) => `<tr><td>${esc(z.label)}</td><td>${r.to >= 999 ? 'od ' + r.from : r.from + '–' + r.to}</td>${cell(D, `zones.${zi}.rows.${i}.price`, diff, edit)}</tr>`).join('')).join('')}<tr><td>Paczka</td><td>cała Polska</td>${cell(D, 'parcel.price', diff, edit)}</tr></tbody></table>` +
       D.zones.filter(z => z.prefixes).map(z => `<p class="small mut">${esc(z.label)}: kody ${esc(z.prefixes.join(', '))}${z.except ? ' bez ' + esc(z.except.map(x => x.slice(0, 2) + '-' + x.slice(2) + 'xx').join(', ')) : ''}</p>`).join('');
   } else if (sec.engine === 'zip') {
-    h = `<p class="small mut">Cena za przesyłkę wg łącznej wagi i dwóch pierwszych cyfr kodu${D.capsFactor ? `. Kapsułki: waga × ${D.capsFactor}` : ''}</p><div class="scroll" style="max-height:70vh;overflow-y:auto"><table><thead><tr><th>kod \\ kg</th>${D.wBands.map(w => `<th class="n">${w[0]}–${w[1]}</th>`).join('')}</tr></thead><tbody>${D.codes.map((k, r) => `<tr><th>${esc(k)}</th>${D.wBands.map((w, c) => cell(D, `prices.${r}.${c}`, diff, edit)).join('')}</tr>`).join('')}</tbody></table></div>`;
+    h = `<p class="small mut">Cena za przesyłkę wg łącznej wagi i dwóch pierwszych cyfr kodu${D.capsFactor ? `. Kapsułki: waga × ${D.capsFactor}` : ''}${D.tare ? `. Przy imporcie TMS od wagi odejmowane są palety: ${esc(Object.entries(D.tare).map(([k, v]) => `${k} ${v} kg`).join(', '))}` : ''}</p><div class="scroll" style="max-height:70vh;overflow-y:auto"><table><thead><tr><th>kod \\ kg</th>${D.wBands.map(w => `<th class="n">${w[0]}–${w[1]}</th>`).join('')}</tr></thead><tbody>${D.codes.map((k, r) => `<tr><th>${esc(k)}</th>${D.wBands.map((w, c) => cell(D, `prices.${r}.${c}`, diff, edit)).join('')}</tr>`).join('')}</tbody></table></div>`;
   } else if (sec.engine === 'routes') {
     h = `<table style="max-width:620px"><thead><tr><th>Miejscowość</th><th>Pojazd</th><th class="n">Do kg</th><th class="n">Stawka zł</th></tr></thead><tbody>${D.places.map((p, i) => p.tiers.map((t, j) => `<tr><td>${esc(p.name)}</td><td>${esc(t.label)}</td>${cell(D, `places.${i}.tiers.${j}.max`, diff, edit, false)}${cell(D, `places.${i}.tiers.${j}.price`, diff, edit)}</tr>`).join('')).join('')}</tbody></table>`;
   } else if (sec.engine === 'dedicated') {
@@ -702,7 +712,7 @@ const READERS = {
       const p = cash(x), l = clean(x.split(/[-–]/)[0]);
       if (isNaN(p)) head = clean(x).replace(/:$/, ''); else if (whole) v.push({ label: `Cały pojazd: ${l}`, price: p }); else if (/^do\s*\d+\s*kg/i.test(x)) v.push({ label: `${head}: ${l}`, price: p });
     }
-    if (!v.length || v.some(q => isNaN(q.price))) return false; D.places = toPlaces(v); return !D.places.some(p => p.tiers.some(t => !t.max));
+    if (!v.length || v.some(q => isNaN(q.price))) return false; const own = (D.places || []).filter(p => p.manual); D.places = toPlaces(v); D.places.push(...own.filter(p => !D.places.some(x => x.name === p.name))); return !D.places.some(p => p.tiers.some(t => !t.max));
   }
 };
 function lastNum(s) { const m = String(s).replace(/(\d)\s+(\d{3})/g, '$1$2').match(/\d+(?:[.,]\d+)?/g); return m ? pnum(m[m.length - 1]) : NaN; }
