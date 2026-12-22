@@ -73,6 +73,10 @@ function migrate(l) {
     l.v = 4;
     for (const s of l.sections) if (l.id === 'UNIVAR' && s.engine === 'routes') for (const p of s.data.places) if (p.name === 'Małopole') { p.over = 5000; p.tms = true; }
   }
+  if (l.v < 5) {
+    l.v = 5;
+    if (l.id === 'EUG') for (const x of l.sections) if (x.data.map) x.data.map.JEDN = 'EUR';
+  }
   return l;
 }
 function migrate2(l) {
